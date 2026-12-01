@@ -21,7 +21,6 @@ app.config['MAX_CONTENT_LENGTH'] = 512 * 1024 * 1024
 # Создаем папки при запуске
 os.makedirs('uploads', exist_ok=True)
 os.makedirs('.temp_uploads', exist_ok=True)
-os.makedirs('chat_history', exist_ok=True)
 
 # Очищаем старые чаты
 cleanup_old_chats(days=20)

@@ -35,252 +35,398 @@
             <a href="{{ url_for('settings.settings') }}" class="nav-item {{ 'active' if request.endpoint == 'settings.settings' else '' }}">Настройки</a>
         </nav>
         <main class="output-panel">
-            {% if request.endpoint == 'projects.projects' %}
+                        {% if request.endpoint == 'projects.projects' %}
                 {% with messages = get_flashed_messages(with_categories=true) %}
-                        {% if messages %}
-                            {% for category, message in messages %}
-                                <div class="alert {{ 'alert-success' if category == 'success' else 'alert-error' }}">
-                                    {{ message }}
-                                </div>
-                            {% endfor %}
-                        {% endif %}
-                    {% endwith %}
-
-                    <!-- Диалог выбора при совпадении имени файла -->
-                    {% if conflict_data %}
-                        <div class="conflict-box">
-                            <div class="conflict-text">
-                                Файл <strong>«{{ conflict_data.filename }}»</strong> уже существует в этой папке. Что сделать с новым файлом?
+                    {% if messages %}
+                        {% for category, message in messages %}
+                            <div class="alert {{ 'alert-success' if category == 'success' else 'alert-error' }}">
+                                {{ message }}
                             </div>
-                            <form action="{{ url_for('projects.projects', folder=current_folder) }}" method="POST" class="conflict-actions">
-                                <input type="hidden" name="action" value="resolve_conflict">
-                                <input type="hidden" name="temp_id" value="{{ conflict_data.temp_id }}">
-                                <input type="hidden" name="filename" value="{{ conflict_data.filename }}">
-                                <button type="submit" name="choice" value="replace" class="btn-primary">Заменить существующий</button>
-                                <button type="submit" name="choice" value="keep_both" class="btn-secondary">Сохранить отдельно</button>
-                                <button type="submit" name="choice" value="cancel" class="btn-cancel">Отмена</button>
-                            </form>
-                        </div>
+                        {% endfor %}
                     {% endif %}
+                {% endwith %}
 
-                    <!-- Навигация по папкам -->
-                    <div class="drive-header">
-                        <div>
-                            <div class="breadcrumbs">
-                                <a href="{{ url_for('projects.projects') }}">Проекты</a>
-                                {% if current_folder %}
-                                    <span>/ {{ current_folder }}</span>
+                <!-- ОСНОВНОЙ МАКЕТ С ДВУМЯ КОЛОНКАМИ -->
+                <div class="projects-layout {% if viewed_file %}split-view{% endif %}">
+                    
+                    <!-- ЛЕВАЯ КОЛОНКА -->
+                    <div class="projects-main-col">
+                        <!-- Диалог выбора при совпадении имени файла -->
+                        {% if conflict_data %}
+                            <div class="conflict-box">
+                                <div class="conflict-text">
+                                    Файл <strong>«{{ conflict_data.filename }}»</strong> уже существует в этой папке. Что сделать с новым файлом?
+                                </div>
+                                <form action="{{ url_for('projects.projects', folder=current_folder) }}" method="POST" class="conflict-actions">
+                                    <input type="hidden" name="action" value="resolve_conflict">
+                                    <input type="hidden" name="temp_id" value="{{ conflict_data.temp_id }}">
+                                    <input type="hidden" name="filename" value="{{ conflict_data.filename }}">
+                                    <button type="submit" name="choice" value="replace" class="btn-primary">Заменить существующий</button>
+                                    <button type="submit" name="choice" value="keep_both" class="btn-secondary">Сохранить отдельно</button>
+                                    <button type="submit" name="choice" value="cancel" class="btn-cancel">Отмена</button>
+                                </form>
+                            </div>
+                        {% endif %}
+
+                        <!-- Навигация по папкам -->
+                        <div class="drive-header">
+                            <div>
+                                <div class="breadcrumbs">
+                                    <a href="{{ url_for('projects.projects') }}">Проекты</a>
+                                    {% if current_folder %}
+                                        <span>/ {{ current_folder }}</span>
+                                    {% endif %}
+                                </div>
+                                {% if current_folder and descriptions.get(current_folder) %}
+                                    <p style="color: var(--text-muted); font-size: 14px; margin: 5px 0 0 0;">
+                                        {{ descriptions[current_folder] }}
+                                    </p>
                                 {% endif %}
                             </div>
-                            {% if current_folder and descriptions.get(current_folder) %}
-                                <p style="color: var(--text-muted); font-size: 14px; margin: 5px 0 0 0;">
-                                    {{ descriptions[current_folder] }}
-                                </p>
+                            {% if current_folder %}
+                                <a href="{{ url_for('projects.projects', folder=parent_folder) }}" class="btn-back">← Назад</a>
                             {% endif %}
                         </div>
-                        {% if current_folder %}
-                            <a href="{{ url_for('projects.projects', folder=parent_folder) }}" class="btn-back">← Назад</a>
-                        {% endif %}
-                    </div>
 
-                    <!-- Окно только просмотра содержимого файла -->
+                        <!-- Зона Drag & Drop -->
+                        <div id="dropZone" class="drop-zone" data-folder="{{ current_folder | e }}">
+                            <div class="drop-zone-inner">
+                                <div class="drop-zone-icon">📥</div>
+                                <div class="drop-zone-title">Перетащите README сюда</div>
+                                <div class="drop-zone-hint">или используйте кнопки выше · .md, .markdown, .txt</div>
+                            </div>
+                        </div>
+
+                        <!-- Панель создания папки и загрузки файла -->
+                        <div class="drive-actions">
+                            <form class="action-form" action="{{ url_for('projects.projects', folder=current_folder) }}" method="POST">
+                                <input type="hidden" name="action" value="create_folder">
+                                <input type="text" name="folder_name" placeholder="Название папки" class="input-text" required autocomplete="off">
+                                <button type="submit" class="btn-secondary">+ Папка</button>
+                            </form>
+
+                            <form class="action-form" action="{{ url_for('projects.projects', folder=current_folder) }}" method="POST" enctype="multipart/form-data" id="uploadForm">
+                                <input type="hidden" name="action" value="upload_file">
+                                <input type="file" id="fileInput" name="files" accept=".md,.markdown,.txt" multiple style="display:none;">
+                                <button type="button" class="btn-secondary" onclick="document.getElementById('fileInput').click();">Выбрать файлы</button>
+                                
+                                <input type="file" id="folderInput" name="files" webkitdirectory directory multiple style="display:none;">
+                                <button type="button" class="btn-secondary" onclick="document.getElementById('folderInput').click();">Загрузить папку</button>
+                            </form>
+                        </div>
+
+                        <!-- Сетка папок -->
+                        {% if folders %}
+                            <h3 class="section-label">Папки</h3>
+                            <div class="folders-grid">
+                                {% for folder in folders %}
+                                    <div class="folder-card-wrapper">
+                                        <a href="{{ url_for('projects.projects', folder=folder.path) }}" class="folder-link">
+                                            <span class="folder-icon">📁</span>
+                                            <span class="folder-name">{{ folder.name }}</span>
+                                        </a>
+                                        
+                                        <div style="display: flex; align-items: center; gap: 4px; padding-right: 8px;">
+                                            <button type="button" class="btn-folder-edit" title="Переименовать папку" 
+                                                    data-path="{{ folder.path | e }}" 
+                                                    onclick="openRenameModal(this)">
+                                                ✎
+                                            </button>
+
+                                            {% if get_folder_permission and get_folder_permission(current_user, folder.path) == 'owner' %}
+                                            <button type="button" class="btn-folder-edit" title="Управление доступом"
+                                                    data-path="{{ folder.path | e }}"
+                                                    data-name="{{ folder.name | e }}"
+                                                    onclick="openAclModal(this)">👥</button>
+                                            {% endif %}
+                                            
+                                            <form action="{{ url_for('projects.projects') }}" method="POST" class="inline-form delete-folder-form"
+                                                    data-folder-name="{{ folder.name }}"
+                                                    data-is-empty="{{ '1' if folder.is_empty else '0' }}">
+                                                <input type="hidden" name="action" value="delete_folder">
+                                                <input type="hidden" name="folder_slug" value="{{ folder.path }}">
+                                                <button type="submit" class="btn-folder-delete" title="Удалить папку">✕</button>
+                                            </form>
+                                        </div>
+                                    </div>
+                                {% endfor %}
+                            </div>
+                        {% endif %}
+
+                        <!-- Таблица файлов -->
+                        <h3 class="section-label">Файлы</h3>
+                        <div class="files-table-wrapper">
+                            {% if files %}
+                                <table class="drive-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Название</th>
+                                            <th>Размер</th>
+                                            <th>Дата загрузки</th>
+                                            <th>Статус обработки</th>
+                                            <th>Действия</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {% for file in files %}
+                                            <tr>
+                                                <td class="file-name-cell">
+                                                    <a href="{{ url_for('projects.projects', folder=file.folder, view=file.rel_path) }}" class="file-link">
+                                                        📄 {{ file.name }}
+                                                    </a>
+                                                </td>
+                                                <td>{{ file.size }}</td>
+                                                <td>{{ file.date }}</td>
+                                                <td>
+                                                    <span class="status-badge status-{{ file.status_index }}">
+                                                        {{ file.status }}
+                                                    </span>
+                                                </td>
+                                                <td class="actions-cell">
+                                                    <a href="{{ url_for('projects.projects', folder=file.folder, view=file.rel_path) }}" class="btn-action-view">
+                                                        Просмотр
+                                                    </a>
+
+                                                    {% if current_user == 'admin' %}
+                                                        <button type="button" class="btn-folder-edit" title="Права на файл"
+                                                                data-doc-id="{{ file.doc_id }}"
+                                                                data-name="{{ file.name }}"
+                                                                onclick="openFileAclModal(this)">🔒</button>
+                                                    {% endif %}
+
+                                                    <form action="{{ url_for('projects.projects', folder=current_folder) }}" method="POST" class="inline-form" onsubmit="return confirm('Удалить файл «{{ file.name }}»?');"></form>
+
+                                                    <form action="{{ url_for('projects.projects', folder=current_folder) }}" method="POST" class="inline-form" onsubmit="return confirm('Удалить файл «{{ file.name }}»?');">
+                                                        <input type="hidden" name="action" value="delete_file">
+                                                        {% if file.doc_id %}
+                                                            <input type="hidden" name="doc_id" value="{{ file.doc_id }}">
+                                                        {% endif %}
+                                                        <input type="hidden" name="filename" value="{{ file.name }}">
+                                                        <button type="submit" class="btn-action-delete">Удалить</button>
+                                                    </form>
+                                                </td>
+                                            </tr>
+                                        {% endfor %}
+                                    </tbody>
+                                </table>
+                            {% else %}
+                                <p class="empty-msg">Тут пока нет файлов (.md, .markdown, .txt).</p>
+                            {% endif %}
+                        </div>
+                    </div> <!-- Конец левой колонки -->
+
+                    <!-- ПРАВАЯ КОЛОНКА (Просмотр/Редактирование) -->
                     {% if viewed_file %}
-                        <div class="viewer-box">
-                            <div class="viewer-header">
+                    <div class="projects-side-col">
+                        <div class="viewer-box" style="margin-bottom: 0; height: 100%; display: flex; flex-direction: column; background-color: var(--bg-panel);">
+                            <div class="viewer-header" style="flex-shrink: 0; border-bottom: 1px solid var(--border-color); padding-bottom: 10px; margin-bottom: 10px;">
                                 <h3>📄 {{ viewed_file.name }}</h3>
                                 <a href="{{ url_for('projects.projects', folder=current_folder) }}" class="btn-close">✕ Закрыть</a>
                             </div>
-                            <pre class="file-content-view">{{ viewed_file.content }}</pre>
-                        </div>
-                    {% endif %}
-
-                    <!-- Панель создания папки и загрузки файла -->
-                    <div class="drive-actions">
-                        <!-- Форма создания папки -->
-                        <form class="action-form" action="{{ url_for('projects.projects', folder=current_folder) }}" method="POST">
-                            <input type="hidden" name="action" value="create_folder">
-                            <input type="text" name="folder_name" placeholder="Название папки" class="input-text" required autocomplete="off">
-                            <button type="submit" class="btn-secondary">+ Папка</button>
-                        </form>
-
-                        <!-- Форма загрузки файлов -->
-                        <form class="action-form" action="{{ url_for('projects.projects', folder=current_folder) }}" method="POST" enctype="multipart/form-data" id="uploadForm">
-                            <input type="hidden" name="action" value="upload_file">
                             
-                            <!-- Инпут для файлов -->
-                            <input type="file" id="fileInput" name="files" accept=".md,.markdown,.txt" multiple style="display:none;">
-                            <button type="button" class="btn-secondary" onclick="document.getElementById('fileInput').click();">Выбрать файлы</button>
-                            
-                            <!-- Инпут для папок -->
-                            <input type="file" id="folderInput" name="files" webkitdirectory directory multiple style="display:none;">
-                            <button type="button" class="btn-secondary" onclick="document.getElementById('folderInput').click();">Загрузить папку</button>
-                        </form>
-                    </div>
-
-                    <!-- Сетка папок -->
-                    {% if folders %}
-                        <h3 class="section-label">Папки</h3>
-                        <div class="folders-grid">
-                            {% for folder in folders %}
-                                <div class="folder-card-wrapper">
-                                    <a href="{{ url_for('projects.projects', folder=folder.path) }}" class="folder-link">
-                                        <span class="folder-icon">📁</span>
-                                        <span class="folder-name">{{ folder.name }}</span>
-                                    </a>
-                                    
-                                    <div style="display: flex; align-items: center; gap: 4px; padding-right: 8px;">
-                                        <!-- Кнопка редактирования (переименование) -->
-                                        <button type="button" class="btn-folder-edit" title="Переименовать папку" 
-                                                data-path="{{ folder.path | e }}" 
-                                                onclick="openRenameModal(this)">
-                                            ✎
-                                        </button>
-
-                                        <!-- Кнопка управления доступом (только для владельца) -->
-                                        {% if get_folder_permission and get_folder_permission(current_user, folder.path) == 'owner' %}
-                                        <button type="button" class="btn-folder-edit" title="Управление доступом"
-                                                data-path="{{ folder.path | e }}"
-                                                data-name="{{ folder.name | e }}"
-                                                onclick="openAclModal(this)">👥</button>
-                                        {% endif %}
-                                        
-                                        <!-- Форма удаления -->
-                                        <form action="{{ url_for('projects.projects', folder=current_folder) }}" method="POST" class="inline-form delete-folder-form"
-                                                data-folder-name="{{ folder.name }}"
-                                                data-is-empty="{{ '1' if folder.is_empty else '0' }}">
-                                            <input type="hidden" name="action" value="delete_folder">
-                                            <input type="hidden" name="folder_name" value="{{ folder.name }}">
-                                            <button type="submit" class="btn-folder-delete" title="Удалить папку">✕</button>
-                                        </form>
-                                    </div>
+                            <form action="{{ url_for('projects.projects', folder=current_folder) }}" method="POST" style="flex-grow: 1; display: flex; flex-direction: column; height: 100%;">
+                                <input type="hidden" name="action" value="save_file">
+                                <input type="hidden" name="doc_id" value="{{ viewed_file.doc_id }}">
+                                
+                                <textarea name="content" style="flex-grow: 1; width: 100%; border: none; background: transparent; color: var(--text-main); font-family: Consolas, monospace; font-size: 14px; resize: none; outline: none; padding: 10px;">{{ viewed_file.content }}</textarea>
+                                
+                                {% if viewed_file.can_edit %}
+                                <div style="padding-top: 10px; text-align: right; flex-shrink: 0;">
+                                    <!-- ОБРАТИ ВНИМАНИЕ: type="submit" -->
+                                    <button type="submit" class="btn-primary" style="width: 100%; cursor: pointer;">💾 Сохранить изменения</button>
                                 </div>
-                            {% endfor %}
+                                {% else %}
+                                <div style="padding-top: 10px; font-size: 12px; color: var(--text-muted); text-align: center; flex-shrink: 0;">
+                                    У вас нет прав на редактирование (только просмотр).
+                                </div>
+                                {% endif %}
+                            </form>
                         </div>
+                    </div>
                     {% endif %}
 
-                    <!-- Таблица файлов -->
-                    <h3 class="section-label">Файлы</h3>
-                    <div class="files-table-wrapper">
-                        {% if files %}
-                            <table class="drive-table">
-                                <thead>
-                                    <tr>
-                                        <th>Название</th>
-                                        <th>Размер</th>
-                                        <th>Дата загрузки</th>
-                                        <th>Статус обработки</th>
-                                        <th>Действия</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {% for file in files %}
-                                        <tr>
-                                            <td class="file-name-cell">
-                                                <a href="{{ url_for('projects.projects', folder=file.folder, view=file.name) }}" class="file-link">
-                                                    📄 {{ file.name }}
-                                                </a>
-                                            </td>
-                                            <td>{{ file.size }}</td>
-                                            <td>{{ file.date }}</td>
-                                            <td>
-                                                <span class="status-badge status-{{ file.status_index }}">
-                                                    {{ file.status }}
-                                                </span>
-                                            </td>
-                                            <td class="actions-cell">
-                                                <a href="{{ url_for('projects.projects', folder=file.folder, view=file.name) }}" class="btn-action-view">
-                                                    Просмотр
-                                                </a>
-                                                <form action="{{ url_for('projects.projects', folder=file.folder) }}" method="POST" class="inline-form" onsubmit="return confirm('Удалить файл «{{ file.name }}»?');">
-                                                    <input type="hidden" name="action" value="delete_file">
-                                                    <input type="hidden" name="filename" value="{{ file.name }}">
-                                                    <button type="submit" class="btn-action-delete">Удалить</button>
-                                                </form>
-                                            </td>
-                                        </tr>
-                                    {% endfor %}
-                                </tbody>
-                            </table>
-                        {% else %}
-                            <p class="empty-msg">Тут пока нет файлов (.md, .markdown, .txt).</p>
-                        {% endif %}
-                    </div>
+                </div> <!-- Конец projects-layout -->
 
-                    <script>
-                        const fileInput = document.getElementById('fileInput');
-                        const folderInput = document.getElementById('folderInput');
-                        const uploadForm = document.getElementById('uploadForm');
-                        
-                        const maxBytes = 512 * 1024 * 1024;
+                <!-- СКРИПТЫ ДЛЯ ПРОЕКТОВ -->
+                <script>
+                    const fileInput = document.getElementById('fileInput');
+                    const folderInput = document.getElementById('folderInput');
+                    const uploadForm = document.getElementById('uploadForm');
+                    
+                    const maxBytes = 512 * 1024 * 1024;
 
-                        function validateFiles(files) {
-                            if (!files || files.length === 0) return false;
-                            let totalSize = 0;
-                            
-                            for (let i = 0; i < files.length; i++) {
-                                const file = files[i];
-                                totalSize += file.size;
-                                
-                                const fileName = file.name.toLowerCase();
-                                const isValidExt = fileName.endsWith('.md') || fileName.endsWith('.markdown') || fileName.endsWith('.txt');
-                                
-                                if (!isValidExt && !fileName.startsWith('.')) {
-                                    alert(`Неподдерживаемый формат файла: ${file.name}. Разрешены только .md, .markdown и .txt.`);
-                                    return false;
-                                }
-                            }
-                            
-                            if (totalSize > maxBytes) {
-                                alert('Общий размер слишком велик! Максимально допустимый размер — 512 МБ.');
+                    function validateFiles(files) {
+                        if (!files || files.length === 0) return false;
+                        let totalSize = 0;
+                        for (let i = 0; i < files.length; i++) {
+                            const file = files[i];
+                            totalSize += file.size;
+                            const fileName = file.name.toLowerCase();
+                            const isValidExt = fileName.endsWith('.md') || fileName.endsWith('.markdown') || fileName.endsWith('.txt');
+                            if (!isValidExt && !fileName.startsWith('.')) {
+                                alert(`Неподдерживаемый формат файла: ${file.name}. Разрешены только .md, .markdown и .txt.`);
                                 return false;
                             }
-                            return true;
                         }
+                        if (totalSize > maxBytes) {
+                            alert('Общий размер слишком велик! Максимально допустимый размер — 512 МБ.');
+                            return false;
+                        }
+                        return true;
+                    }
 
-                        if (fileInput) {
-                            fileInput.addEventListener('change', function() {
-                                if (validateFiles(this.files)) {
-                                    uploadForm.submit();
-                                } else {
-                                    this.value = ''; 
-                                }
+                    if (fileInput) {
+                        fileInput.addEventListener('change', function() {
+                            if (validateFiles(this.files)) uploadForm.submit();
+                            this.value = ''; 
+                        });
+                    }
+
+                    if (folderInput) {
+                        folderInput.addEventListener('change', function() {
+                            if (validateFiles(this.files)) uploadForm.submit();
+                            this.value = ''; 
+                        });
+                    }
+
+                    // --- DRAG AND DROP ---
+                    const dropZone = document.getElementById('dropZone');
+                    
+                    async function readEntriesRecursively(entry) {
+                        if (entry.isFile) {
+                            return await new Promise((resolve, reject) => {
+                                entry.file(f => {
+                                    // Сохраняем относительный путь для папок
+                                    f._relPath = entry.fullPath.replace(/^\//, '');
+                                    resolve([f]);
+                                }, reject);
                             });
                         }
-
-                        if (folderInput) {
-                            folderInput.addEventListener('change', function() {
-                                if (validateFiles(this.files)) {
-                                    uploadForm.submit();
-                                } else {
-                                    this.value = ''; 
+                        if (entry.isDirectory) {
+                            const reader = entry.createReader();
+                            const all = [];
+                            let batch;
+                            do {
+                                batch = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+                                for (const child of batch) {
+                                    const sub = await readEntriesRecursively(child);
+                                    all.push(...sub);
                                 }
-                            });
+                            } while (batch.length > 0);
+                            return all;
                         }
+                        return [];
+                    }
 
-                        // Автообновление страницы
-                        const hasActiveTasks = document.querySelector('.status-0, .status-1');
-                        const isViewingFile = document.querySelector('.viewer-box');
-                        if (hasActiveTasks && !document.querySelector('.conflict-box') && !isViewingFile) {
-                            setTimeout(() => {
-                                window.location.reload();
-                            }, 3000);
+                    async function collectFilesFromDataTransfer(dt) {
+                        const items = dt.items;
+                        if (items && items.length && items[0].webkitGetAsEntry) {
+                            const entries = [];
+                            for (const item of items) {
+                                const entry = item.webkitGetAsEntry();
+                                if (entry) entries.push(entry);
+                            }
+                            const nested = await Promise.all(entries.map(readEntriesRecursively));
+                            return nested.flat();
                         }
+                        return Array.from(dt.files || []);
+                    }
+
+                    async function uploadFilesWithFetch(fileList) {
+                        if (!validateFiles(fileList)) return;
+                        if (dropZone) dropZone.classList.add('uploading');
+
+                        const fd = new FormData();
+                        fd.append('action', 'upload_file');
                         
-                        // Подтверждение удаления папок
-                        document.querySelectorAll('.delete-folder-form').forEach(form => {
-                            form.addEventListener('submit', function(e) {
-                                const name = this.dataset.folderName;
-                                const isEmpty = this.dataset.isEmpty === '1';
-                                const message = isEmpty
-                                    ? `Удалить пустую папку «${name}»?`
-                                    : `ВНИМАНИЕ: Папка «${name}» не пуста! Удалить её вместе со всеми вложенными файлами и папками?`;
+                        for (let i = 0; i < fileList.length; i++) {
+                            const f = fileList[i];
+                            // Важно: сохраняем относительный путь для папок
+                            const relPath = f.webkitRelativePath || f._relPath || f.name;
+                            fd.append('files', f, relPath);
+                        }
 
-                                if (!confirm(message)) {
-                                    e.preventDefault();
-                                }
+                        const uploadAction = "{{ url_for('projects.projects', folder=current_folder) }}";
+
+                        try {
+                            const res = await fetch(uploadAction, {
+                                method: 'POST',
+                                body: fd,
+                                redirect: 'follow',
+                                credentials: 'same-origin'
+                            });
+                            // После загрузки перезагружаем страницу, чтобы обновить статусы
+                            window.location.reload();
+                        } catch (e) {
+                            alert('Ошибка загрузки: ' + e.message);
+                            if (dropZone) dropZone.classList.remove('uploading');
+                        }
+                    }
+
+                    if (dropZone) {
+                        let dragCounter = 0;
+
+                        // Клик по зоне = открыть выбор файлов
+                        dropZone.addEventListener('click', () => {
+                            if (fileInput) fileInput.click();
+                        });
+
+                        ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(evt => {
+                            dropZone.addEventListener(evt, e => {
+                                e.preventDefault();
+                                e.stopPropagation();
                             });
                         });
-                    </script>
+
+                        dropZone.addEventListener('dragenter', () => {
+                            dragCounter++;
+                            dropZone.classList.add('dragover');
+                        });
+
+                        dropZone.addEventListener('dragleave', () => {
+                            dragCounter--;
+                            if (dragCounter <= 0) {
+                                dragCounter = 0;
+                                dropZone.classList.remove('dragover');
+                            }
+                        });
+
+                        dropZone.addEventListener('drop', async e => {
+                            dragCounter = 0;
+                            dropZone.classList.remove('dragover');
+                            const dt = e.dataTransfer;
+                            if (!dt) return;
+                            try {
+                                const files = await collectFilesFromDataTransfer(dt);
+                                if (files.length) {
+                                    await uploadFilesWithFetch(files);
+                                } else {
+                                    alert('Не удалось прочитать перетащенные файлы.');
+                                }
+                            } catch (err) {
+                                console.error(err);
+                                alert('Ошибка при чтении файлов: ' + err.message);
+                            }
+                        });
+                    }
+
+                    const hasActiveTasks = document.querySelector('.status-0, .status-1');
+                    const isViewingFile = document.querySelector('.viewer-box');
+                    if (hasActiveTasks && !document.querySelector('.conflict-box') && !isViewingFile) {
+                        setTimeout(() => { window.location.reload(); }, 3000);
+                    }
+                    
+                    document.querySelectorAll('.delete-folder-form').forEach(form => {
+                        form.addEventListener('submit', function(e) {
+                            const name = this.dataset.folderName;
+                            const isEmpty = this.dataset.isEmpty === '1';
+                            const message = isEmpty
+                                ? `Удалить пустую папку «${name}»?`
+                                : `ВНИМАНИЕ: Папка «${name}» не пуста! Удалить её вместе со всеми вложенными файлами и папками?`;
+                            if (!confirm(message)) e.preventDefault();
+                        });
+                    });
+                </script>
 
             {% elif request.endpoint == 'ai_chat.chat' %}
                 <script type="application/json" id="chat-data-messages">{{ loaded_chat_messages | tojson | safe if loaded_chat_messages else "[]" }}</script>
@@ -471,32 +617,20 @@
                                     message: text,
                                     history: chatHistory.slice(-10),
                                     folder: folder,
-                                    file: file
+                                    file: file,
+                                    dialog_id: currentChatId
                                 })
                             });
-
                             const data = await response.json();
                             loadingDiv.remove();
 
                             if (data.response) {
                                 addMessage(data.response, 'assistant');
                                 chatHistory.push({ role: 'assistant', content: data.response });
-                                
-                                const saveRes = await fetch('/api/save_chat', {
-                                    method: 'POST',
-                                    headers: { 'Content-Type': 'application/json' },
-                                    body: JSON.stringify({ 
-                                        id: currentChatId,
-                                        messages: chatHistory 
-                                    })
-                                });
-                                
-                                const saveData = await saveRes.json();
-                                if (saveData.id) {
-                                    if (!currentChatId) {
-                                        currentChatId = saveData.id;
-                                        window.history.replaceState(null, '', `/AI-Chat?load=${currentChatId}`);
-                                    }
+
+                                if (data.dialog_id && !currentChatId) {
+                                    currentChatId = data.dialog_id;
+                                    window.history.replaceState(null, '', `/AI-Chat?load=${currentChatId}`);
                                 }
 
                                 localStorage.setItem('activeChatId', currentChatId);
@@ -661,6 +795,22 @@
                         });
                     });
                 </script>
+                {% if current_user == 'admin' %}
+                <div class="settings-section" style="border-bottom: none; padding-bottom: 0; margin-bottom: 0; margin-top: 20px;">
+                    <h3 style="margin-bottom: 8px;">Создать нового пользователя</h3>
+                    <form method="POST" action="{{ url_for('auth.create_user') }}" style="display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap;">
+                        <div>
+                            <label style="font-size: 12px; color: var(--text-muted);">Логин</label>
+                            <input type="text" name="username" class="input-text" required>
+                        </div>
+                        <div>
+                            <label style="font-size: 12px; color: var(--text-muted);">Пароль</label>
+                            <input type="text" name="password" class="input-text" required>
+                        </div>
+                        <button type="submit" class="btn-primary">Создать (viewer)</button>
+                    </form>
+                </div>
+                {% endif %}
             {% elif login_page %}
                 <div class="settings-container">
                     <h2>Вход в систему</h2>
@@ -725,8 +875,31 @@
             </div>
           </form>
         </div>
-      </div>
-  
+    </div>
+
+    <!-- Модальное окно прав на ФАЙЛ -->
+    <div id="fileAclModal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.5); z-index:2000; align-items:center; justify-content:center;">
+        <div style="background:var(--bg-panel); padding:24px; border-radius:12px; width:100%; max-width:460px;">
+          <h3 style="margin-top:0;">Доступ к файлу «<span id="fileAclName"></span>»</h3>
+          <form id="fileAclForm" action="{{ url_for('projects.projects', folder=current_folder) }}" method="POST">
+            <input type="hidden" name="action" value="set_file_acl">
+            <input type="hidden" name="doc_id" id="fileAclDocId">
+            <label>Пользователь</label>
+            <input type="text" name="username" class="input-text" style="width:100%; box-sizing:border-box;" list="usersList" required>
+            <label>Уровень доступа</label>
+            <select name="level" class="input-text" style="width:100%; box-sizing:border-box;">
+              <option value="viewer">Просмотр</option>
+              <option value="editor">Редактирование</option>
+              <option value="deny" style="color: red;">ЗАПРЕТИТЬ ДОСТУП</option>
+            </select>
+            <div style="display:flex; gap:10px; justify-content:flex-end; margin-top:16px;">
+              <button type="button" class="btn-cancel" onclick="closeFileAclModal()">Отмена</button>
+              <button type="submit" class="btn-primary">Применить</button>
+            </div>
+          </form>
+        </div>
+    </div>
+    
     <script>
         // --- ТЕМА ---
         const themeInput = document.querySelector('.theme-input');
@@ -771,6 +944,19 @@
         function closeRenameModal() {
             document.getElementById('renameModal').style.display = 'none';
         }
+
+        function openFileAclModal(btn) {
+            document.getElementById('fileAclDocId').value = btn.dataset.docId;
+            document.getElementById('fileAclName').textContent = btn.dataset.name;
+            document.getElementById('fileAclModal').style.display = 'flex';
+        }
+        function closeFileAclModal() {
+            document.getElementById('fileAclModal').style.display = 'none';
+        }
+        document.getElementById('fileAclModal')?.addEventListener('click', function(e) {
+            if (e.target === this) closeFileAclModal();
+        });
+
 
         // Закрытие по клику вне окна
         document.getElementById('renameModal').addEventListener('click', function(e) {

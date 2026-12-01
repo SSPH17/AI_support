@@ -4,13 +4,19 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import QueuePool
 
-# ВАЖНО: Замените "ИМЯ_ПОЛЬЗОВАТЕЛЯ" и "ПАРОЛЬ" на те, 
-# которые вы вводили при установке PostgreSQL!
-# Например: "postgresql+psycopg2://admin:mypassword@localhost:5432/teamdocs"
-DATABASE_URL = os.getenv(
-    "DATABASE_URL",
-    "postgresql+psycopg2://SSPH:194500194500Aa@localhost:5432/AI_support"
-)
+# 1. Берем настройки из переменных окружения или ставим дефолтные
+# ВАЖНО: поменяй пароль на свой, если используешь локально
+DB_USER = os.getenv("DB_USER", "SSPH")
+DB_PASS = os.getenv("DB_PASS", "194500194500Aa")
+DB_HOST = os.getenv("DB_HOST", "localhost")
+DB_PORT = os.getenv("DB_PORT", "5432")
+DB_NAME = os.getenv("DB_NAME", "AI_support")
+
+# URL для подключения к самой базе
+DATABASE_URL = f"postgresql+psycopg2://{DB_USER}:{DB_PASS}@{DB_HOST}:{DB_PORT}/{DB_NAME}"
+
+# URL для подключения к системной базе (чтобы создать нашу, если её нет)
+SYS_DATABASE_URL = f"postgresql+psycopg2://{DB_USER}:{DB_PASS}@{DB_HOST}:{DB_PORT}/postgres"
 
 engine = create_engine(
     DATABASE_URL,
@@ -36,26 +42,43 @@ def get_db():
         db.close()
 
 def init_db():
-    """Создает таблицы и включает pgvector. Вызывать один раз при старте."""
-    # 1. Включаем расширение vector
+    """Холодный старт: создает БД (если нет), расширения и таблицы."""
+    
+    # 2. Проверяем существование базы данных и создаем её, если нужно
+    try:
+        sys_engine = create_engine(SYS_DATABASE_URL, isolation_level="AUTOCOMMIT")
+        with sys_engine.connect() as conn:
+            result = conn.execute(text(f"SELECT 1 FROM pg_database WHERE datname='{DB_NAME}'"))
+            if not result.fetchone():
+                print(f"⏳ База данных '{DB_NAME}' не найдена. Создаем...")
+                conn.execute(text(f'CREATE DATABASE "{DB_NAME}"'))
+                print(f"✅ База данных '{DB_NAME}' успешно создана.")
+    except Exception as e:
+        print(f"⚠️ Не удалось проверить/создать базу данных (возможно, нет прав): {e}")
+        print("Попытка подключиться к существующей базе...")
+
+    # 3. Включаем расширение pgvector
     with engine.connect() as conn:
         try:
             conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector;"))
             conn.commit()
+            print("✅ Расширение pgvector активировано.")
         except Exception as e:
-            print(f"⚠️ Предупреждение: не удалось создать расширение vector (возможно, оно уже есть). {e}")
+            print(f"⚠️ Предупреждение: не удалось создать расширение vector. {e}")
 
-    # 2. Создаем таблицы
+    # 4. Создаем все таблицы на основе моделей
     from .models import Base
     Base.metadata.create_all(bind=engine)
-    print("✅ База данных успешно инициализирована.")
+    print("✅ Таблицы успешно созданы/проверены.")
 
 def create_default_admin():
-    from .models import User, Project
-    # Используем готовую сессию, которая объявлена в начале файла!
-    with SessionLocal() as db: 
+    """Создает базового админа, если таблица пользователей пуста."""
+    from .models import User
+    with SessionLocal() as db:
         if not db.query(User).filter_by(username='admin').first():
             admin = User(username='admin', password_hash='admin', role='admin')
             db.add(admin)
             db.commit()
             print("✅ Создан пользователь admin (пароль: admin)")
+        else:
+            print("ℹ️ Пользователь admin уже существует.")

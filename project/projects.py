@@ -1,65 +1,23 @@
 import os
-import json
-import uuid
+import re
 import shutil
-import time
 import threading
 from datetime import datetime
 from werkzeug.utils import secure_filename
 from flask import Blueprint, render_template, request, redirect, url_for, flash
 
-from auth import (
-    login_required, current_user, can_read, can_write, can_delete,
-    get_folder_permission, set_folder_owner, delete_folder_acl,
-    grant_access, get_users,
-)
+from auth import login_required, current_user
+from database.db import get_db
+from database.models import User, Project, ProjectACL, Document, Chunk, DocumentACL
+from indexing import index_document
 
 # Настройки
 UPLOAD_FOLDER = 'uploads'
 TEMP_FOLDER = '.temp_uploads'
-STATUS_FILE = 'statuses.json'
-DESCRIPTIONS_FILE = 'project_descriptions.json'
-
 ALLOWED_EXTENSIONS = {'.md', '.markdown', '.txt'}
-VALID_STATUSES = [
-    "Ожидает обработки",
-    "Обрабатывается",
-    "Готов к поиску",
-    "Ошибка обработки"
-]
+VALID_STATUSES = ["Ожидает обработки", "Обрабатывается", "Готов к поиску", "Ошибка обработки"]
 
 projects_bp = Blueprint('projects', __name__, template_folder='templates')
-
-
-# --- Описания проектов ---
-def get_descriptions():
-    if os.path.exists(DESCRIPTIONS_FILE):
-        with open(DESCRIPTIONS_FILE, 'r', encoding='utf-8') as f:
-            return json.load(f)
-    return {}
-
-
-def save_description(rel_path, description):
-    descriptions = get_descriptions()
-    if description.strip():
-        descriptions[rel_path] = description.strip()
-    else:
-        descriptions.pop(rel_path, None)
-
-    with open(DESCRIPTIONS_FILE, 'w', encoding='utf-8') as f:
-        json.dump(descriptions, f, ensure_ascii=False, indent=2)
-
-
-def delete_folder_description(folder_rel_path):
-    prefix = folder_rel_path.rstrip("/") + "/"
-    descriptions = get_descriptions()
-    updated = {k: v for k, v in descriptions.items()
-               if k != folder_rel_path and not k.startswith(prefix)}
-
-    if len(updated) != len(descriptions):
-        with open(DESCRIPTIONS_FILE, 'w', encoding='utf-8') as f:
-            json.dump(updated, f, ensure_ascii=False, indent=2)
-
 
 # --- Вспомогательные функции ---
 def safe_filename(filename):
@@ -67,104 +25,13 @@ def safe_filename(filename):
     filename = "".join(c for c in filename if c.isprintable() and c not in r'\/:*?"<>|')
     return filename
 
-
 def is_allowed_file(filename):
     ext = os.path.splitext(filename)[1].lower()
     return ext in ALLOWED_EXTENSIONS
 
-
-def is_safe_subpath(subpath):
-    base = os.path.abspath(UPLOAD_FOLDER)
-    target = os.path.abspath(os.path.join(base, subpath))
-    return target == base or target.startswith(base + os.sep)
-
-
-def get_unique_filename(directory, filename):
-    name, ext = os.path.splitext(filename)
-    counter = 1
-    new_filename = filename
-    while os.path.exists(os.path.join(directory, new_filename)):
-        new_filename = f"{name} ({counter}){ext}"
-        counter += 1
-    return new_filename
-
-
-# --- Работа со статусами ---
-status_lock = threading.Lock()
-
-
-def get_statuses():
-    with status_lock:
-        if os.path.exists(STATUS_FILE):
-            with open(STATUS_FILE, 'r', encoding='utf-8') as f:
-                return json.load(f)
-        return {}
-
-
-def save_status(rel_path, status_text):
-    with status_lock:
-        statuses = {}
-        if os.path.exists(STATUS_FILE):
-            with open(STATUS_FILE, 'r', encoding='utf-8') as f:
-                statuses = json.load(f)
-        statuses[rel_path] = status_text
-        with open(STATUS_FILE, 'w', encoding='utf-8') as f:
-            json.dump(statuses, f, ensure_ascii=False, indent=2)
-
-
-def delete_status(rel_path):
-    with status_lock:
-        if os.path.exists(STATUS_FILE):
-            with open(STATUS_FILE, 'r', encoding='utf-8') as f:
-                statuses = json.load(f)
-            if rel_path in statuses:
-                del statuses[rel_path]
-                with open(STATUS_FILE, 'w', encoding='utf-8') as f:
-                    json.dump(statuses, f, ensure_ascii=False, indent=2)
-
-
-def delete_folder_statuses(folder_rel_path):
-    prefix = folder_rel_path.rstrip("/") + "/"
-    with status_lock:
-        if os.path.exists(STATUS_FILE):
-            with open(STATUS_FILE, 'r', encoding='utf-8') as f:
-                statuses = json.load(f)
-            updated_statuses = {k: v for k, v in statuses.items() if not k.startswith(prefix)}
-            if len(updated_statuses) != len(statuses):
-                with open(STATUS_FILE, 'w', encoding='utf-8') as f:
-                    json.dump(updated_statuses, f, ensure_ascii=False, indent=2)
-
-
-# --- Фоновая обработка ---
-def process_file_in_background(full_path, rel_path):
-    try:
-        time.sleep(2)
-        if not os.path.exists(full_path):
-            return
-        save_status(rel_path, "Обрабатывается")
-
-        time.sleep(3)
-        if not os.path.exists(full_path):
-            return
-
-        if os.path.getsize(full_path) == 0:
-            save_status(rel_path, "Ошибка обработки")
-            return
-
-        with open(full_path, 'r', encoding='utf-8') as f:
-            _ = f.read(1024)
-
-        save_status(rel_path, "Готов к поиску")
-    except Exception:
-        if os.path.exists(full_path):
-            save_status(rel_path, "Ошибка обработки")
-
-
-def start_file_processing(full_path, rel_path):
-    save_status(rel_path, "Ожидает обработки")
-    thread = threading.Thread(target=process_file_in_background, args=(full_path, rel_path), daemon=True)
-    thread.start()
-
+def slugify(name: str) -> str:
+    slug = re.sub(r'[^a-zA-Z0-9а-яА-ЯёЁ]+', '-', name).strip('-').lower()
+    return slug or "project"
 
 def format_size(bytes_size):
     for unit in ['Б', 'КБ', 'МБ']:
@@ -173,305 +40,415 @@ def format_size(bytes_size):
         bytes_size /= 1024
     return f"{bytes_size:.2f} ГБ"
 
+def start_file_processing(doc_id: int, full_path: str):
+    with get_db() as db:
+        doc = db.get(Document, doc_id)
+        if doc:
+            doc.status = "pending"
+    
+    thread = threading.Thread(target=index_document, args=(doc_id, full_path), daemon=True)
+    thread.start()
 
-# --- Маршруты ---
+def get_document_permission(db, user, doc):
+    if not doc: return None
+    if user.role == "admin": return "owner"
+
+    # 1. Проверяем индивидуальные права на файл
+    doc_acl = db.query(DocumentACL).filter_by(document_id=doc.id, user_id=user.id).first()
+    if doc_acl:
+        return doc_acl.level # 'viewer', 'editor' или 'deny'
+
+    # 2. Если индивидуальных прав нет, наследуем от папки
+    if doc.project_id:
+        proj = db.query(Project).filter_by(id=doc.project_id).first()
+        return get_user_permission(db, user, proj)
+    
+    # Для файлов без папки (в корне)
+    return None
+
+# --- Проверки прав ---
+def get_user_permission(db, user, project):
+    if not project: return None
+    if user.role == "admin" or project.owner_id == user.id: return "owner"
+    acl = db.query(ProjectACL).filter_by(project_id=project.id, user_id=user.id).first()
+    if acl: return acl.level
+    return None
+
+def can_read(db, user, project):
+    return get_user_permission(db, user, project) in ("owner", "editor", "viewer")
+
+def can_write(db, user, project):
+    return get_user_permission(db, user, project) in ("owner", "editor")
+
+def can_delete(db, user, project):
+    return get_user_permission(db, user, project) == "owner"
+
+
 @projects_bp.route("/Projects", methods=["GET", "POST"])
 @login_required
 def projects():
     username = current_user()
-    current_folder = os.path.normpath(request.args.get("folder", "")).strip("/\\")
-    if current_folder == ".":
-        current_folder = ""
-    if not is_safe_subpath(current_folder):
-        current_folder = ""
+    current_folder = request.args.get("folder", "").strip("/\\")
 
-    # --- проверка доступа к текущей папке ---
-    if current_folder and not can_read(username, current_folder):
-        flash("Нет доступа к этой папке.", "error")
-        return redirect(url_for("projects.projects"))
+    with get_db() as db:
+        user = db.query(User).filter_by(username=username).first()
+        
+        current_project = None
+        if current_folder:
+            current_project = db.query(Project).filter_by(slug=current_folder).first()
+            if not current_project or not can_read(db, user, current_project):
+                flash("Нет доступа к этой папке.", "error")
+                return redirect(url_for("projects.projects"))
 
-    target_dir = os.path.join(UPLOAD_FOLDER, current_folder)
-    os.makedirs(target_dir, exist_ok=True)
+        if request.method == "POST":
+            action = request.form.get("action")
 
-    if request.method == "POST":
-        action = request.form.get("action")
+            if action == "create_folder":
+                folder_name = request.form.get("folder_name", "").strip()
+                if folder_name:
+                    slug = slugify(folder_name)
+                    base_slug = slug
+                    counter = 1
+                    while db.query(Project).filter_by(slug=slug).first():
+                        slug = f"{base_slug}-{counter}"
+                        counter += 1
+                    new_project = Project(name=folder_name, slug=slug, owner_id=user.id)
+                    db.add(new_project)
+                    os.makedirs(os.path.join(UPLOAD_FOLDER, slug), exist_ok=True)
+                    flash(f"Проект «{folder_name}» создан.", "success")
 
-        if action == "create_folder":
-            if not can_write(username, current_folder):
-                flash("Недостаточно прав для создания папки.", "error")
-                return redirect(url_for("projects.projects", folder=current_folder))
+            elif action == "upload_file":
+                uploaded_files = request.files.getlist("files")
+                valid_files = [f for f in uploaded_files if f and f.filename]
+                if not valid_files:
+                    flash("Не выбрано ни одного файла.", "error")
+                    return redirect(url_for("projects.projects", folder=current_folder))
 
-            folder_name = os.path.basename(request.form.get("folder_name", "").strip())
-            if folder_name and folder_name not in (".", ".."):
-                new_rel = os.path.join(current_folder, folder_name).replace("\\", "/")
-                os.makedirs(os.path.join(target_dir, folder_name), exist_ok=True)
-                set_folder_owner(new_rel, username)
-
-        elif action == "upload_file":
-            if not can_write(username, current_folder):
-                flash("Недостаточно прав для загрузки файлов.", "error")
-                return redirect(url_for("projects.projects", folder=current_folder))
-
-            uploaded_files = request.files.getlist("files")
-            valid_files = [f for f in uploaded_files if f and f.filename]
-
-            if not valid_files:
-                flash("Не выбрано ни одного файла.", "error")
-                return redirect(url_for("projects.projects", folder=current_folder))
-
-            success_count = 0
-            conflict_file = None
-            temp_id = None
-            conflict_subpath = ""
-
-            is_folder_upload = any("/" in f.filename or "\\" in f.filename for f in valid_files)
-
-            if is_folder_upload:
-                first_path = valid_files[0].filename.replace("\\", "/")
-                root_folder_name = safe_filename(first_path.split("/")[0])
-                if root_folder_name:
-                    os.makedirs(os.path.join(target_dir, root_folder_name), exist_ok=True)
-                    new_rel = os.path.join(current_folder, root_folder_name).replace("\\", "/")
-                    set_folder_owner(new_rel, username)
-
-            for file in valid_files:
-                raw_path = file.filename.replace("\\", "/")
-                path_parts = [safe_filename(part) for part in raw_path.split("/") if part]
-                if not path_parts:
-                    continue
-
-                filename = path_parts[-1]
-                if filename.startswith(".") or filename.lower() in ("thumbs.db", "desktop.ini"):
-                    continue
-                if not is_allowed_file(filename):
-                    continue
-
-                rel_sub_path = os.path.join(*path_parts)
-                dest_path = os.path.join(target_dir, rel_sub_path)
-                os.makedirs(os.path.dirname(dest_path), exist_ok=True)
-
-                if os.path.exists(dest_path):
-                    if not conflict_file:
-                        temp_id = str(uuid.uuid4())
-                        file.save(os.path.join(TEMP_FOLDER, temp_id))
-                        conflict_file = filename
-                        conflict_subpath = os.path.dirname(rel_sub_path)
-                    continue
-
-                file.save(dest_path)
-                full_rel_path = os.path.join(current_folder, rel_sub_path).replace("\\", "/")
-                start_file_processing(dest_path, full_rel_path)
-                success_count += 1
-
-            if conflict_file:
-                return redirect(url_for(
-                    "projects.projects", folder=current_folder,
-                    conflict_file=conflict_file, temp_id=temp_id,
-                    conflict_subpath=conflict_subpath
-                ))
-            elif success_count > 0:
-                flash(f"Успешно загружено файлов: {success_count}.", "success")
-            else:
-                flash("Не найдено подходящих файлов (.md, .markdown, .txt) для загрузки.", "error")
-
-        elif action == "resolve_conflict":
-            if not can_write(username, current_folder):
-                flash("Недостаточно прав.", "error")
-                return redirect(url_for("projects.projects", folder=current_folder))
-
-            choice = request.form.get("choice")
-            temp_id = os.path.basename(request.form.get("temp_id", ""))
-            orig_filename = safe_filename(request.form.get("filename", ""))
-            temp_path = os.path.join(TEMP_FOLDER, temp_id)
-
-            if os.path.isfile(temp_path) and orig_filename and is_allowed_file(orig_filename):
-                subpath = request.form.get('conflict_subpath', '')
-                if choice == "replace":
-                    dest_path = os.path.join(target_dir, subpath, orig_filename)
-                    os.makedirs(os.path.dirname(dest_path), exist_ok=True)
-                    shutil.move(temp_path, dest_path)
-                    rel_path = os.path.join(current_folder, subpath, orig_filename).replace("\\", "/")
-                    start_file_processing(dest_path, rel_path)
-                    flash(f"Файл «{orig_filename}» обновлён.", "success")
-                elif choice == "keep_both":
-                    new_filename = get_unique_filename(os.path.dirname(os.path.join(target_dir, subpath, orig_filename)) or target_dir, orig_filename)
-                    dest_path = os.path.join(target_dir, subpath, new_filename)
-                    shutil.move(temp_path, dest_path)
-                    rel_path = os.path.join(current_folder, subpath, new_filename).replace("\\", "/")
-                    start_file_processing(dest_path, rel_path)
-                    flash(f"Файл сохранён как «{new_filename}».", "success")
-                else:
-                    os.remove(temp_path)
-                    flash("Загрузка отменена.", "error")
-
-        elif action == "edit_description":
-            if not can_write(username, current_folder):
-                flash("Недостаточно прав.", "error")
-                return redirect(url_for("projects.projects", folder=current_folder))
-
-            folder_name = request.form.get("folder_name", "")
-            new_description = request.form.get("description", "")
-            if folder_name and is_safe_subpath(folder_name):
-                save_description(folder_name, new_description)
-                flash("Описание проекта обновлено.", "success")
-
-        elif action == "delete_file":
-            if not can_write(username, current_folder):
-                flash("Недостаточно прав.", "error")
-                return redirect(url_for("projects.projects", folder=current_folder))
-
-            filename = os.path.basename(request.form.get("filename", ""))
-            file_path = os.path.join(target_dir, filename)
-            if filename and is_safe_subpath(os.path.join(current_folder, filename)) and os.path.isfile(file_path):
-                os.remove(file_path)
-                rel_path = os.path.join(current_folder, filename).replace("\\", "/")
-                delete_status(rel_path)
-                flash(f"Файл «{filename}» удалён.", "success")
-
-        elif action == "delete_folder":
-            folder_name = os.path.basename(request.form.get("folder_name", ""))
-            folder_subpath = os.path.join(current_folder, folder_name).replace("\\", "/")
-            if not can_delete(username, folder_subpath):
-                flash("Удалять папку может только владелец.", "error")
-                return redirect(url_for("projects.projects", folder=current_folder))
-
-            folder_path = os.path.join(target_dir, folder_name)
-            if folder_name and is_safe_subpath(folder_subpath) and os.path.isdir(folder_path):
-                shutil.rmtree(folder_path)
-                delete_folder_statuses(folder_subpath)
-                delete_folder_description(folder_subpath)
-                delete_folder_acl(folder_subpath)
-                flash(f"Папка «{folder_name}» удалена.", "success")
-
-        elif action == "rename_folder":
-            old_name = os.path.basename(request.form.get("old_name", ""))
-            new_name = safe_filename(request.form.get("new_name", "").strip())
-            old_rel = os.path.join(current_folder, old_name).replace("\\", "/")
-
-            if not can_delete(username, old_rel):
-                flash("Переименовывать папку может только владелец.", "error")
-                return redirect(url_for("projects.projects", folder=current_folder))
-
-            if old_name and new_name and new_name not in (".", ".."):
-                old_path = os.path.join(target_dir, old_name)
-                new_path = os.path.join(target_dir, new_name)
-
-                if os.path.isdir(old_path) and not os.path.exists(new_path):
-                    os.rename(old_path, new_path)
-                    new_rel = os.path.join(current_folder, new_name).replace("\\", "/")
-
-                    # Переносим владельца в ACL
-                    set_folder_owner(new_rel, get_folder_permission(username, old_rel) and username or username)
-                    delete_folder_acl(old_rel)
-
-                    flash(f"Папка «{old_name}» переименована в «{new_name}».", "success")
-                else:
-                    flash("Ошибка: папка с таким именем уже существует или исходная папка не найдена.", "error")
-
-        elif action == "set_acl":
-            folder_path = request.form.get("folder_path", "").strip("/")
-            target_user = request.form.get("username", "").strip()
-            level = request.form.get("level", "viewer")
-
-            if not can_delete(username, folder_path):
-                flash("Управлять доступом может только владелец.", "error")
-                return redirect(url_for("projects.projects", folder=current_folder))
-
-            if target_user in get_users():
-                grant_access(folder_path, target_user, level)
-                flash(f"Доступ выдан: {target_user} → {level}.", "success")
-            else:
-                flash("Пользователь не найден.", "error")
-
-        return redirect(url_for("projects.projects", folder=current_folder))
-
-    # ===== GET =====
-    conflict_file = os.path.basename(request.args.get("conflict_file", ""))
-    temp_id = os.path.basename(request.args.get("temp_id", ""))
-    conflict_data = None
-    if conflict_file and temp_id and os.path.isfile(os.path.join(TEMP_FOLDER, temp_id)):
-        conflict_data = {"filename": conflict_file, "temp_id": temp_id}
-
-    # Просмотр файла
-    view_filename = request.args.get("view", "").replace("\\", "/").strip("/")
-    viewed_file = None
-    if view_filename:
-        if "/" in view_filename:
-            view_path = os.path.join(UPLOAD_FOLDER, view_filename)
-            parent_of_view = os.path.dirname(view_filename)
-        else:
-            view_path = os.path.join(target_dir, view_filename)
-            parent_of_view = current_folder
-
-        if can_read(username, parent_of_view) and os.path.isfile(view_path):
-            try:
-                with open(view_path, "r", encoding="utf-8") as f:
-                    file_content = f.read()
-            except UnicodeDecodeError:
-                with open(view_path, "r", encoding="cp1251", errors="replace") as f:
-                    file_content = f.read()
-            viewed_file = {"name": os.path.basename(view_filename), "content": file_content}
-
-    folders = []
-    files = []
-    statuses = get_statuses()
-    is_root = (current_folder == "")
-
-    if is_root:
-        for root, dirs, file_names in os.walk(target_dir):
-            for item in sorted(dirs, key=str.lower):
-                full_path = os.path.join(root, item)
-                rel_path = os.path.relpath(full_path, UPLOAD_FOLDER).replace("\\", "/")
-                if not can_read(username, rel_path):
-                    continue
-                if root == target_dir:
-                    folders.append({"name": item, "path": rel_path, "is_empty": len(os.listdir(full_path)) == 0})
-
-            for file in sorted(file_names, key=str.lower):
-                if is_allowed_file(file):
-                    full_path = os.path.join(root, file)
-                    rel_path = os.path.relpath(full_path, UPLOAD_FOLDER).replace("\\", "/")
-                    parent_rel = os.path.dirname(rel_path)
-                    if not can_read(username, parent_rel):
+                success_count = 0
+                for file in valid_files:
+                    raw_path = file.filename.replace("\\", "/")
+                    path_parts = [safe_filename(p) for p in raw_path.split("/") if p]
+                    if not path_parts: continue
+                    
+                    filename = path_parts[-1]
+                    if not is_allowed_file(filename) or filename.startswith("."):
                         continue
-                    stats = os.stat(full_path)
-                    status_text = statuses.get(rel_path, "Ожидает обработки")
-                    status_index = VALID_STATUSES.index(status_text) if status_text in VALID_STATUSES else 0
-                    files.append({
-                        "name": file, "size": format_size(stats.st_size),
-                        "date": datetime.fromtimestamp(stats.st_mtime).strftime("%d.%m.%Y %H:%M"),
-                        "status": status_text, "status_index": status_index,
-                        "folder": parent_rel
-                    })
-    else:
-        for item in os.listdir(target_dir):
-            full_path = os.path.join(target_dir, item)
-            rel_path = os.path.join(current_folder, item).replace("\\", "/")
-            if os.path.isdir(full_path):
-                if not can_read(username, rel_path):
-                    continue
-                folders.append({"name": item, "path": rel_path, "is_empty": len(os.listdir(full_path)) == 0})
-            elif is_allowed_file(item):
-                if not can_read(username, current_folder):
-                    continue
-                stats = os.stat(full_path)
-                status_text = statuses.get(rel_path, "Ожидает обработки")
-                status_index = VALID_STATUSES.index(status_text) if status_text in VALID_STATUSES else 0
-                files.append({
-                    "name": item, "size": format_size(stats.st_size),
-                    "date": datetime.fromtimestamp(stats.st_mtime).strftime("%d.%m.%Y %H:%M"),
-                    "status": status_text, "status_index": status_index,
-                    "folder": current_folder
-                })
 
-    parent_folder = os.path.dirname(current_folder).replace("\\", "/") if current_folder else None
-    descriptions = get_descriptions()
+                    if len(path_parts) > 1:
+                        project_name = path_parts[0]
+                        rel_file_path = "/".join(path_parts[1:])
+                        proj_slug = slugify(project_name)
+                        proj = db.query(Project).filter_by(slug=proj_slug).first()
+                        if not proj:
+                            proj = Project(name=project_name, slug=proj_slug, owner_id=user.id)
+                            db.add(proj)
+                            db.flush()
+                            os.makedirs(os.path.join(UPLOAD_FOLDER, proj_slug), exist_ok=True)
+                        proj_id = proj.id
+                        dest_dir = os.path.join(UPLOAD_FOLDER, proj_slug, os.path.dirname(rel_file_path))
+                        dest_path = os.path.join(UPLOAD_FOLDER, proj_slug, rel_file_path)
+                        rel_path_db = f"{proj_slug}/{rel_file_path}"
+                    elif current_folder:
+                        proj = current_project
+                        proj_id = proj.id
+                        rel_file_path = filename
+                        dest_dir = os.path.join(UPLOAD_FOLDER, proj.slug)
+                        dest_path = os.path.join(UPLOAD_FOLDER, proj.slug, rel_file_path)
+                        rel_path_db = f"{proj.slug}/{rel_file_path}"
+                    else:
+                        proj_id = None
+                        rel_file_path = filename
+                        dest_dir = UPLOAD_FOLDER
+                        dest_path = os.path.join(dest_dir, filename)
+                        rel_path_db = filename
 
-    return render_template(
-        "index.html", title="Проекты", folders=folders, files=files,
-        current_folder=current_folder, parent_folder=parent_folder,
-        valid_statuses=VALID_STATUSES, viewed_file=viewed_file, conflict_data=conflict_data,
-        descriptions=descriptions,
-        get_folder_permission=get_folder_permission,
-        all_users=list(get_users().keys()),
-    )
+                    os.makedirs(dest_dir, exist_ok=True)
+                    file.save(dest_path)
+                    
+                    doc = db.query(Document).filter_by(rel_path=rel_path_db).first()
+                    if doc:
+                        doc.status = "pending"
+                        doc.version += 1
+                        doc.size_bytes = os.path.getsize(dest_path)
+                        doc.project_id = proj_id
+                    else:
+                        doc = Document(
+                            project_id=proj_id,
+                            filename=filename,
+                            rel_path=rel_path_db,
+                            size_bytes=os.path.getsize(dest_path),
+                            status="pending"
+                        )
+                        db.add(doc)
+                    
+                    db.flush()
+                    start_file_processing(doc.id, dest_path)
+                    success_count += 1
+
+                if success_count > 0:
+                    flash(f"Успешно загружено файлов: {success_count}.", "success")
+                else:
+                    flash("Нет подходящих файлов (.md, .txt).", "error")
+
+            elif action == "delete_file":
+                doc_id = request.form.get("doc_id")
+                filename_from_form = request.form.get("filename", "").strip()
+                
+                doc = None
+                if doc_id:
+                    doc = db.query(Document).filter_by(id=doc_id).first()
+                
+                if not doc and filename_from_form:
+                    if current_project:
+                        doc = db.query(Document).filter_by(project_id=current_project.id, filename=filename_from_form).first()
+                    else:
+                        doc = db.query(Document).filter_by(project_id=None, filename=filename_from_form).first()
+
+                if doc:
+                    proj = db.query(Project).filter_by(id=doc.project_id).first() if doc.project_id else None
+                    if (proj is None and user.role == "admin") or (proj and can_write(db, user, proj)):
+                        file_path = os.path.join(UPLOAD_FOLDER, doc.rel_path)
+                        if os.path.exists(file_path):
+                            try:
+                                os.remove(file_path)
+                            except Exception as e:
+                                print(f"Не удалось удалить файл с диска: {e}")
+                        
+                        from sqlalchemy import text
+                        db.execute(text("DELETE FROM chunks WHERE document_id = :doc_id"), {"doc_id": doc.id})
+                        
+                        db.delete(doc)
+                        db.commit()
+                        flash("Файл удалён.", "success")
+                    else:
+                        flash("Нет прав на удаление.", "error")
+                else:
+                    flash("Файл не найден.", "error")
+                return redirect(url_for("projects.projects", folder=current_folder))
+
+            elif action == "delete_folder":
+                folder_slug = request.form.get("folder_slug") or request.form.get("folder_name")
+                if folder_slug:
+                    proj = db.query(Project).filter_by(slug=folder_slug).first()
+                    if proj and can_delete(db, user, proj):
+                        proj_path = os.path.join(UPLOAD_FOLDER, proj.slug)
+                        if os.path.exists(proj_path):
+                            shutil.rmtree(proj_path, ignore_errors=True)
+                        db.delete(proj)
+                        flash("Проект удалён.", "success")
+                    else:
+                        flash("Нет прав или папка не найдена.", "error")
+                return redirect(url_for("projects.projects"))
+
+            elif action == "rename_folder":
+                old_name = request.form.get("old_name")
+                new_name = request.form.get("new_name", "").strip()
+                if old_name and new_name:
+                    proj = db.query(Project).filter_by(slug=old_name).first()
+                    if proj and can_write(db, user, proj):
+                        old_slug = proj.slug
+                        new_slug = slugify(new_name)
+                        
+                        old_dir = os.path.join(UPLOAD_FOLDER, old_slug)
+                        new_dir = os.path.join(UPLOAD_FOLDER, new_slug)
+                        if os.path.exists(old_dir):
+                            os.rename(old_dir, new_dir)
+                        
+                        proj.name = new_name
+                        proj.slug = new_slug
+                        
+                        docs = db.query(Document).filter_by(project_id=proj.id).all()
+                        for d in docs:
+                            d.rel_path = d.rel_path.replace(f"{old_slug}/", f"{new_slug}/", 1)
+                            
+                        flash("Папка успешно переименована.", "success")
+                    else:
+                        flash("Ошибка прав или папка не найдена.", "error")
+                return redirect(url_for("projects.projects"))
+
+            elif action == "set_acl":
+                folder_path = request.form.get("folder_path", "").strip("/")
+                target_user = request.form.get("username", "").strip()
+                level = request.form.get("level", "viewer")
+
+                project = db.query(Project).filter_by(slug=folder_path).first()
+                if project and can_delete(db, user, project):
+                    target_u = db.query(User).filter_by(username=target_user).first()
+                    if target_u:
+                        acl = db.query(ProjectACL).filter_by(project_id=project.id, user_id=target_u.id).first()
+                        if acl:
+                            acl.level = level
+                        else:
+                            db.add(ProjectACL(project_id=project.id, user_id=target_u.id, level=level))
+                        flash(f"Доступ выдан: {target_user} → {level}.", "success")
+                    else:
+                        flash("Пользователь не найден.", "error")
+                else:
+                    flash("Нет прав на управление этой папкой.", "error")
+                return redirect(url_for("projects.projects", folder=current_folder))
+
+            elif action == "save_file":
+                doc_id = request.form.get("doc_id")
+                new_content = request.form.get("content", "")
+                
+                # ИСПРАВЛЕНИЕ: Убираем двойные переносы строк, которые шлет браузер
+                new_content = new_content.replace('\r\n', '\n')
+                new_content = new_content.strip() 
+                
+                doc = db.query(Document).filter_by(id=doc_id).first()
+                if doc:
+                    # Проверка прав: файлы без папки может редактировать только админ
+                    can_edit = False
+                    if doc.project_id is None:
+                        if user.role == "admin":
+                            can_edit = True
+                    else:
+                        proj = db.query(Project).filter_by(id=doc.project_id).first()
+                        if proj and can_write(db, user, proj):
+                            can_edit = True
+                    
+                    if can_edit:
+                        file_path = os.path.join(UPLOAD_FOLDER, doc.rel_path)
+                        if os.path.exists(file_path):
+                            # ИСПРАВЛЕНИЕ: newline='\n' запрещает Python'у конвертировать переносы строк
+                            with open(file_path, "w", encoding="utf-8", newline='\n') as f:
+                                f.write(new_content)
+                            
+                            doc.status = "ready" # Сразу ставим готовность, чтобы не висело
+                            doc.version += 1
+                            doc.size_bytes = os.path.getsize(file_path)
+                            db.commit()
+                            
+                            start_file_processing(doc.id, file_path)
+                            flash("Файл сохранён и отправлен на переиндексацию.", "success")
+                        else:
+                            flash("Файл не найден на диске.", "error")
+                    else:
+                        flash("Нет прав на редактирование файла.", "error")
+                return redirect(url_for("projects.projects", folder=current_folder, view=doc.rel_path if doc else ""))
+            elif action == "set_file_acl":
+                doc_id = request.form.get("doc_id")
+                target_user = request.form.get("username", "").strip()
+                level = request.form.get("level", "viewer")
+
+                doc = db.query(Document).filter_by(id=doc_id).first()
+                if doc:
+                    # Только админ или владелец папки может менять права на файл
+                    perm = get_document_permission(db, user, doc)
+                    if user.role == "admin" or perm == "owner":
+                        target_u = db.query(User).filter_by(username=target_user).first()
+                        if target_u:
+                            acl = db.query(DocumentACL).filter_by(document_id=doc.id, user_id=target_u.id).first()
+                            if acl:
+                                acl.level = level
+                            else:
+                                db.add(DocumentACL(document_id=doc.id, user_id=target_u.id, level=level))
+                            flash(f"Права на файл {doc.filename} для {target_user} изменены на {level}.", "success")
+                        else:
+                            flash("Пользователь не найден.", "error")
+                    else:
+                        flash("Нет прав на управление этим файлом.", "error")
+                return redirect(url_for("projects.projects", folder=current_folder))
+
+
+        # ===== GET =====
+        view_filename = request.args.get("path", "") or request.args.get("view", "")
+        viewed_file = None
+        
+        if view_filename:
+            doc = db.query(Document).filter_by(rel_path=view_filename).first()
+            if not doc:
+                doc = db.query(Document).filter(Document.rel_path.like(f"%{view_filename}")).first()
+
+            if doc:
+                perm = get_document_permission(db, user, doc)
+                
+                if perm == "deny":
+                    flash(f"Доступ к файлу «{doc.filename}» заблокирован администратором.", "error")
+                    return redirect(url_for("projects.projects", folder=current_folder))
+                
+                if perm not in ("owner", "editor", "viewer"):
+                    flash("У вас нет прав на просмотр этого файла.", "error")
+                    return redirect(url_for("projects.projects", folder=current_folder))
+
+                # Если доступ есть, читаем файл
+                view_path = os.path.join(UPLOAD_FOLDER, doc.rel_path)
+                if os.path.isfile(view_path):
+                    try:
+                        with open(view_path, "r", encoding="utf-8") as f:
+                            content = f.read()
+                    except UnicodeDecodeError:
+                        with open(view_path, "r", encoding="cp1251", errors="replace") as f:
+                            content = f.read()
+                    
+                    can_edit = perm in ("owner", "editor")
+                    
+                    viewed_file = {
+                        "doc_id": doc.id,
+                        "name": doc.rel_path, 
+                        "content": content,
+                        "can_edit": can_edit
+                    }
+
+        folders = []
+        files = []
+        
+        if current_project:
+            docs = db.query(Document).filter_by(project_id=current_project.id).all()
+        else:
+            query = db.query(Document)
+            if user.role != "admin":
+                acl_ids = db.query(ProjectACL.project_id).filter_by(user_id=user.id).subquery()
+                access_ids = [p.id for p in db.query(Project.id).filter((Project.owner_id == user.id) | (Project.id.in_(acl_ids))).all()]
+                query = query.filter((Document.project_id.is_(None)) | (Document.project_id.in_(access_ids)))
+            docs = query.all()
+
+        for d in docs:
+            perm = get_document_permission(db, user, d)
+            if perm == "deny":
+                continue
+
+            status_idx = VALID_STATUSES.index("Ожидает обработки")
+            if d.status == "ready": status_idx = 2
+            elif d.status == "processing": status_idx = 1
+            elif d.status == "error": status_idx = 3
+            
+            proj = db.query(Project).filter_by(id=d.project_id).first() if d.project_id else None
+            
+            if proj is None:
+                display_name = d.filename
+            elif current_project:
+                display_name = d.filename
+            else:
+                display_name = f"{proj.name} / {d.filename}"
+
+            files.append({
+                "doc_id": d.id,
+                "rel_path": d.rel_path,
+                "name": display_name,
+                "size": format_size(d.size_bytes),
+                "date": d.uploaded_at.strftime("%d.%m.%Y %H:%M"),
+                "status": "Готов к поиску" if d.status == "ready" else d.status,
+                "status_index": status_idx,
+                "folder": proj.slug if proj else ""
+            })
+        
+        if not current_project:
+            query = db.query(Project)
+            if user.role != "admin":
+                acl_ids = db.query(ProjectACL.project_id).filter_by(user_id=user.id).subquery()
+                query = query.filter((Project.owner_id == user.id) | (Project.id.in_(acl_ids)))
+            
+            for p in query.all():
+                folders.append({"name": p.name, "path": p.slug, "is_empty": False})
+
+        all_users = [u.username for u in db.query(User).all()]
+
+        return render_template(
+            "index.html", title="Проекты", folders=folders, files=files,
+            current_folder=current_folder, parent_folder=None,
+            valid_statuses=VALID_STATUSES, viewed_file=viewed_file, 
+            conflict_data=None, descriptions={}, 
+            get_folder_permission=lambda u, p: get_user_permission(db, user, db.query(Project).filter_by(slug=p).first()),
+            all_users=all_users
+        )

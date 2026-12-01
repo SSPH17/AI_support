@@ -1,122 +1,14 @@
 import os
-import json
 import functools
 from flask import (
     Blueprint, session, redirect, url_for, flash,
     request, jsonify, render_template
 )
 
-# ============================================================
-#  КОНСТАНТЫ
-# ============================================================
-USERS_FILE = 'users.json'
-ACL_FILE = 'folder_acl.json'
+from database.db import get_db
+from database.models import User, Project, ProjectACL, Document, DocumentACL
 
 auth_bp = Blueprint('auth', __name__, template_folder='templates')
-
-# ============================================================
-#  ПОЛЬЗОВАТЕЛИ
-# ============================================================
-def get_users():
-    if os.path.exists(USERS_FILE):
-        with open(USERS_FILE, 'r', encoding='utf-8') as f:
-            return json.load(f)
-    default = {"admin": {"role": "admin", "password": "admin"}}
-    with open(USERS_FILE, 'w', encoding='utf-8') as f:
-        json.dump(default, f, ensure_ascii=False, indent=2)
-    return default
-
-def save_users(users):
-    with open(USERS_FILE, 'w', encoding='utf-8') as f:
-        json.dump(users, f, ensure_ascii=False, indent=2)
-
-# ============================================================
-#  ACL НА ПАПКИ
-# ============================================================
-# {"folder/rel/path": {"owner": "admin", "editors": [], "viewers": []}}
-def get_acl():
-    if os.path.exists(ACL_FILE):
-        with open(ACL_FILE, 'r', encoding='utf-8') as f:
-            return json.load(f)
-    return {}
-
-def save_acl(acl):
-    with open(ACL_FILE, 'w', encoding='utf-8') as f:
-        json.dump(acl, f, ensure_ascii=False, indent=2)
-
-def set_folder_owner(folder_rel_path, username):
-    acl = get_acl()
-    acl.setdefault(folder_rel_path, {})
-    acl[folder_rel_path]["owner"] = username
-    acl[folder_rel_path].setdefault("editors", [])
-    acl[folder_rel_path].setdefault("viewers", [])
-    save_acl(acl)
-
-def grant_access(folder_rel_path, username, level="viewer"):
-    acl = get_acl()
-    entry = acl.setdefault(folder_rel_path, {"owner": None, "editors": [], "viewers": []})
-    if level == "editor" and username not in entry["editors"]:
-        entry["editors"].append(username)
-        if username in entry["viewers"]:
-            entry["viewers"].remove(username)
-    elif level == "viewer" and username not in entry["viewers"] and username not in entry["editors"]:
-        entry["viewers"].append(username)
-    save_acl(acl)
-
-def revoke_access(folder_rel_path, username):
-    acl = get_acl()
-    entry = acl.get(folder_rel_path)
-    if not entry:
-        return
-    for key in ("editors", "viewers"):
-        if username in entry.get(key, []):
-            entry[key].remove(username)
-    save_acl(acl)
-
-def delete_folder_acl(folder_rel_path):
-    prefix = folder_rel_path.rstrip("/") + "/"
-    acl = get_acl()
-    updated = {k: v for k, v in acl.items() if k != folder_rel_path and not k.startswith(prefix)}
-    if len(updated) != len(acl):
-        save_acl(updated)
-
-# ============================================================
-#  ПРОВЕРКА ПРАВ
-# ============================================================
-def get_user_role(username):
-    users = get_users()
-    return users.get(username, {}).get("role", "viewer")
-
-def get_folder_permission(username, folder_rel_path):
-    """Возвращает 'owner' | 'editor' | 'viewer' | None, наследуя от предков."""
-    if not username:
-        return None
-    if get_user_role(username) == "admin":
-        return "owner"
-
-    acl = get_acl()
-    parts = folder_rel_path.strip("/").split("/") if folder_rel_path else []
-    candidates = ["/".join(parts[:i]) for i in range(len(parts), -1, -1)]
-    for path in candidates:
-        entry = acl.get(path)
-        if not entry:
-            continue
-        if entry.get("owner") == username:
-            return "owner"
-        if username in entry.get("editors", []):
-            return "editor"
-        if username in entry.get("viewers", []):
-            return "viewer"
-    return None
-
-def can_read(username, folder_rel_path):
-    return get_folder_permission(username, folder_rel_path) in ("owner", "editor", "viewer")
-
-def can_write(username, folder_rel_path):
-    return get_folder_permission(username, folder_rel_path) in ("owner", "editor")
-
-def can_delete(username, folder_rel_path):
-    return get_folder_permission(username, folder_rel_path) == "owner"
 
 # ============================================================
 #  ТЕКУЩИЙ ПОЛЬЗОВАТЕЛЬ + ДЕКОРАТОР
@@ -135,6 +27,50 @@ def login_required(view):
     return wrapped
 
 # ============================================================
+#  ПРОВЕРКА РОЛЕЙ И ПРАВ
+# ============================================================
+def get_user_role(username):
+    if not username:
+        return "viewer"
+    with get_db() as db:
+        user = db.query(User).filter_by(username=username).first()
+        return user.role if user else "viewer"
+
+def get_folder_permission(username, folder_rel_path):
+    """Возвращает 'owner' | 'editor' | 'viewer' | None для папки."""
+    if not username:
+        return None
+        
+    with get_db() as db:
+        user = db.query(User).filter_by(username=username).first()
+        if not user:
+            return None
+        if user.role == "admin":
+            return "owner"
+
+        project = db.query(Project).filter_by(slug=folder_rel_path).first()
+        if not project:
+            return None
+            
+        if project.owner_id == user.id:
+            return "owner"
+
+        acl = db.query(ProjectACL).filter_by(project_id=project.id, user_id=user.id).first()
+        if acl:
+            return acl.level
+            
+        return None
+
+def can_read(username, folder_rel_path):
+    return get_folder_permission(username, folder_rel_path) in ("owner", "editor", "viewer")
+
+def can_write(username, folder_rel_path):
+    return get_folder_permission(username, folder_rel_path) in ("owner", "editor")
+
+def can_delete(username, folder_rel_path):
+    return get_folder_permission(username, folder_rel_path) == "owner"
+
+# ============================================================
 #  МАРШРУТЫ (Blueprint)
 # ============================================================
 @auth_bp.route("/login", methods=["GET", "POST"])
@@ -142,11 +78,16 @@ def login():
     if request.method == "POST":
         username = request.form.get("username", "").strip()
         password = request.form.get("password", "")
-        users = get_users()
-        if username in users and users[username].get("password") == password:
-            session["user"] = username
-            flash(f"Добро пожаловать, {username}!", "success")
-            return redirect(request.args.get("next") or url_for("home"))
+        
+        with get_db() as db:
+            user = db.query(User).filter_by(username=username).first()
+            
+            # Проверяем, есть ли пользователь и совпадает ли пароль
+            if user and user.password_hash == password:
+                session["user"] = username
+                flash(f"Добро пожаловать, {username}!", "success")
+                return redirect(request.args.get("next") or url_for("home"))
+                
         flash("Неверный логин или пароль.", "error")
     return render_template("index.html", title="Вход", login_page=True)
 
@@ -155,3 +96,24 @@ def logout():
     session.pop("user", None)
     flash("Вы вышли из системы.", "success")
     return redirect(url_for("home"))
+
+@auth_bp.route("/admin/create_user", methods=["POST"])
+@login_required
+def create_user():
+    if get_user_role(current_user()) != "admin":
+        flash("Доступ запрещен.", "error")
+        return redirect(url_for("home"))
+
+    username = request.form.get("username", "").strip()
+    password = request.form.get("password", "")
+    
+    if username and password:
+        with get_db() as db:
+            if db.query(User).filter_by(username=username).first():
+                flash(f"Пользователь {username} уже существует.", "error")
+            else:
+                new_user = User(username=username, password_hash=password, role="viewer")
+                db.add(new_user)
+                flash(f"Пользователь {username} создан с правами просмотра.", "success")
+    
+    return redirect(url_for("settings.settings"))

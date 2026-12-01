@@ -1011,3 +1011,96 @@ h1, h2, h3, p{
     background-color: var(--accent-bg);
     color: var(--accent-text);
 }
+
+/* --- МАКЕТ ПРОЕКТОВ С БОКОВОЙ ПАНЕЛЬЮ --- */
+.projects-layout {
+    display: flex;
+    gap: 20px;
+    width: 100%;
+    height: calc(100vh - 130px); /* Учитываем высоту хедера и отступы */
+    align-items: flex-start;
+}
+
+.projects-main-col {
+    flex-grow: 1;
+    width: 100%;
+    transition: width 0.3s ease;
+    min-width: 0; /* Защита от переполнения */
+    height: 100%;
+    overflow-y: auto; /* Скролл только для левой части */
+}
+
+.projects-side-col {
+    width: 35%; /* Занимает 1/3 экрана */
+    min-width: 350px;
+    max-width: 600px;
+    height: 100%; /* На всю высоту */
+    position: sticky;
+    top: 0;
+    animation: slideInRight 0.3s ease-out forwards;
+}
+
+/* Когда открыт файл, левая колонка немного ужимается */
+.projects-layout.split-view .projects-main-col {
+    flex-grow: 0;
+    width: 65%;
+}
+
+/* --- Зона Drag & Drop --- */
+.drop-zone {
+    margin: 16px 0 20px 0;
+    padding: 28px 20px;
+    border: 2px dashed var(--border-color);
+    border-radius: 12px;
+    background: var(--bg-card);
+    text-align: center;
+    transition: border-color 0.2s, background 0.2s, transform 0.1s;
+    cursor: pointer;
+    user-select: none;
+}
+
+.drop-zone:hover {
+    border-color: var(--btn-primary);
+    background: rgba(59, 130, 246, 0.04);
+}
+
+.drop-zone.dragover {
+    border-color: var(--btn-primary);
+    background: rgba(59, 130, 246, 0.10);
+    transform: scale(1.005);
+    box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.12);
+}
+
+.drop-zone-inner {
+    pointer-events: none; /* Чтобы клики проходили сквозь текст на саму зону */
+}
+
+.drop-zone-icon {
+    font-size: 32px;
+    line-height: 1;
+    margin-bottom: 8px;
+}
+
+.drop-zone-title {
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--text-dark);
+    margin-bottom: 4px;
+}
+
+.drop-zone-hint {
+    font-size: 13px;
+    color: var(--text-muted);
+}
+
+/* Индикатор загрузки поверх зоны */
+.drop-zone.uploading {
+    pointer-events: none;
+    opacity: 0.7;
+}
+
+.drop-zone.uploading .drop-zone-title::after {
+    content: " — загрузка...";
+    font-weight: normal;
+    color: var(--text-muted);
+}
