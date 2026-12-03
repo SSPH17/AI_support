@@ -18,6 +18,11 @@
     <header class="header">
         <h1><a href="{{ url_for('home') }}" class="name {{ 'active' if request.endpoint == 'home' else '' }}">TeamDocs AI</a></h1>
         <div style="margin-left:auto; padding-right:20px; color:var(--header-text); display:flex; gap:12px; align-items:center;">
+            {% if demo_mode %}
+                <span style="background:#fef3c7; color:#92400e; padding:4px 10px; border-radius:6px; font-size:12px;">
+                    🧪 Демо-режим (без БД)
+                </span>
+            {% endif %}
             {% if current_user %}
                 <span>👤 {{ current_user }}</span>
                 <a href="{{ url_for('auth.logout') }}" style="color:var(--header-text);">Выйти</a>
@@ -794,7 +799,52 @@
                             }
                         });
                     });
+
+                    document.querySelectorAll('#demo-mode-selector .radio-card').forEach(card => {
+                        card.addEventListener('click', async function() {
+                            document.querySelectorAll('#demo-mode-selector .radio-card').forEach(c => c.classList.remove('selected'));
+                            this.classList.add('selected');
+
+                            const mode = this.getAttribute('data-mode');
+                            const formData = new FormData();
+                            formData.append('demo_mode', mode);
+
+                            try {
+                                await fetch('/Settings', { method: 'POST', body: formData });
+                                window.location.reload();
+                            } catch (e) {
+                                alert('Ошибка сохранения настроек');
+                            }
+                        });
+                    });
+
                 </script>
+
+                <div class="settings-section" style="border-bottom: none; padding-bottom: 0; margin-bottom: 0; margin-top: 20px;">
+                        <h3 style="margin-bottom: 8px;">Режим работы</h3>
+                        <p style="color: var(--text-muted); font-size: 14px; margin-top: 0; margin-bottom: 12px;">
+                            «Авто» — подключаться к БД, если она доступна; иначе работать в демо-режиме.
+                            «Демо» — принудительно без БД. «БД» — принудительно с БД.
+                        </p>
+                        <div class="radio-group" id="demo-mode-selector">
+                            <div class="radio-card {{ 'selected' if demo_mode_setting is none else '' }}" data-mode="auto">
+                                <span class="radio-title">Авто</span>
+                                <span class="radio-desc">БД есть — работаем с ней; нет — демо-режим.</span>
+                            </div>
+                            <div class="radio-card {{ 'selected' if demo_mode_setting is true else '' }}" data-mode="1">
+                                <span class="radio-title">Демо (без БД)</span>
+                                <span class="radio-desc">Принудительно без сохранения.</span>
+                            </div>
+                            <div class="radio-card {{ 'selected' if demo_mode_setting is false else '' }}" data-mode="0">
+                                <span class="radio-title">Только БД</span>
+                                <span class="radio-desc">Принудительно с сохранением (может упасть, если БД нет).</span>
+                            </div>
+                        </div>
+                        <p style="font-size: 13px; color: var(--text-muted); margin-top: 8px;">
+                            Текущий режим: <strong>{{ 'Демо (без БД)' if demo_mode else 'С БД' }}</strong>
+                        </p>
+                    </div>
+
                 {% if current_user == 'admin' %}
                 <div class="settings-section" style="border-bottom: none; padding-bottom: 0; margin-bottom: 0; margin-top: 20px;">
                     <h3 style="margin-bottom: 8px;">Создать нового пользователя</h3>

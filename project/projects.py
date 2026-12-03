@@ -6,7 +6,7 @@ from datetime import datetime
 from werkzeug.utils import secure_filename
 from flask import Blueprint, render_template, request, redirect, url_for, flash
 
-from auth import login_required, current_user
+from auth import login_required, current_user, get_allowed_projects, is_demo_mode
 from database.db import get_db
 from database.models import User, Project, ProjectACL, Document, Chunk, DocumentACL
 from indexing import index_document
@@ -45,7 +45,7 @@ def start_file_processing(doc_id: int, full_path: str):
         doc = db.get(Document, doc_id)
         if doc:
             doc.status = "pending"
-    
+
     thread = threading.Thread(target=index_document, args=(doc_id, full_path), daemon=True)
     thread.start()
 
@@ -53,20 +53,16 @@ def get_document_permission(db, user, doc):
     if not doc: return None
     if user.role == "admin": return "owner"
 
-    # 1. Проверяем индивидуальные права на файл
     doc_acl = db.query(DocumentACL).filter_by(document_id=doc.id, user_id=user.id).first()
     if doc_acl:
-        return doc_acl.level # 'viewer', 'editor' или 'deny'
+        return doc_acl.level
 
-    # 2. Если индивидуальных прав нет, наследуем от папки
     if doc.project_id:
         proj = db.query(Project).filter_by(id=doc.project_id).first()
         return get_user_permission(db, user, proj)
-    
-    # Для файлов без папки (в корне)
+
     return None
 
-# --- Проверки прав ---
 def get_user_permission(db, user, project):
     if not project: return None
     if user.role == "admin" or project.owner_id == user.id: return "owner"
@@ -88,11 +84,42 @@ def can_delete(db, user, project):
 @login_required
 def projects():
     username = current_user()
+
+    # ---------- ДЕМО-РЕЖИМ ----------
+    if is_demo_mode():
+        if request.method == "POST":
+            flash("Демо-режим: изменения не сохраняются (БД недоступна).", "error")
+            return redirect(url_for("projects.projects"))
+
+        return render_template(
+            "index.html", title="Проекты",
+            folders=[{"name": "Demo Project", "path": "demo-project", "is_empty": False}],
+            files=[{
+                "doc_id": 1,
+                "rel_path": "demo-project/readme.md",
+                "name": "Demo Project / readme.md",
+                "size": "1.2 КБ",
+                "date": "01.01.2025 00:00",
+                "status": "Готов к поиску",
+                "status_index": 2,
+                "folder": "demo-project",
+            }],
+            current_folder="",
+            parent_folder=None,
+            valid_statuses=VALID_STATUSES,
+            viewed_file=None,
+            conflict_data=None,
+            descriptions={},
+            get_folder_permission=lambda u, p: "owner",
+            all_users=["demo"],
+        )
+
+    # ---------- ОБЫЧНЫЙ РЕЖИМ ----------
     current_folder = request.args.get("folder", "").strip("/\\")
 
     with get_db() as db:
         user = db.query(User).filter_by(username=username).first()
-        
+
         current_project = None
         if current_folder:
             current_project = db.query(Project).filter_by(slug=current_folder).first()
@@ -129,7 +156,7 @@ def projects():
                     raw_path = file.filename.replace("\\", "/")
                     path_parts = [safe_filename(p) for p in raw_path.split("/") if p]
                     if not path_parts: continue
-                    
+
                     filename = path_parts[-1]
                     if not is_allowed_file(filename) or filename.startswith("."):
                         continue
@@ -164,7 +191,7 @@ def projects():
 
                     os.makedirs(dest_dir, exist_ok=True)
                     file.save(dest_path)
-                    
+
                     doc = db.query(Document).filter_by(rel_path=rel_path_db).first()
                     if doc:
                         doc.status = "pending"
@@ -180,7 +207,7 @@ def projects():
                             status="pending"
                         )
                         db.add(doc)
-                    
+
                     db.flush()
                     start_file_processing(doc.id, dest_path)
                     success_count += 1
@@ -193,11 +220,11 @@ def projects():
             elif action == "delete_file":
                 doc_id = request.form.get("doc_id")
                 filename_from_form = request.form.get("filename", "").strip()
-                
+
                 doc = None
                 if doc_id:
                     doc = db.query(Document).filter_by(id=doc_id).first()
-                
+
                 if not doc and filename_from_form:
                     if current_project:
                         doc = db.query(Document).filter_by(project_id=current_project.id, filename=filename_from_form).first()
@@ -213,12 +240,18 @@ def projects():
                                 os.remove(file_path)
                             except Exception as e:
                                 print(f"Не удалось удалить файл с диска: {e}")
-                        
-                        from sqlalchemy import text
-                        db.execute(text("DELETE FROM chunks WHERE document_id = :doc_id"), {"doc_id": doc.id})
-                        
-                        db.delete(doc)
-                        db.commit()
+
+                        try:
+                            db.query(Chunk).filter(Chunk.document_id == doc.id).delete(synchronize_session=False)
+                            db.query(DocumentACL).filter(DocumentACL.document_id == doc.id).delete(synchronize_session=False)
+                            db.delete(doc)
+                            db.commit()
+                        except Exception as e:
+                            db.rollback()
+                            print(f"❌ Ошибка удаления файла {doc.rel_path}: {e}")
+                            flash("Ошибка при удалении файла. Изменения отменены.", "error")
+                            return redirect(url_for("projects.projects", folder=current_folder))
+
                         flash("Файл удалён.", "success")
                     else:
                         flash("Нет прав на удаление.", "error")
@@ -231,10 +264,36 @@ def projects():
                 if folder_slug:
                     proj = db.query(Project).filter_by(slug=folder_slug).first()
                     if proj and can_delete(db, user, proj):
+                        proj_id = proj.id
                         proj_path = os.path.join(UPLOAD_FOLDER, proj.slug)
+
+                        try:
+                            doc_ids = [d.id for d in db.query(Document.id).filter_by(project_id=proj_id).all()]
+
+                            if doc_ids:
+                                db.query(Chunk).filter(Chunk.document_id.in_(doc_ids)).delete(synchronize_session=False)
+                            db.query(Chunk).filter(Chunk.project_id == proj_id).delete(synchronize_session=False)
+
+                            if doc_ids:
+                                db.query(DocumentACL).filter(DocumentACL.document_id.in_(doc_ids)).delete(synchronize_session=False)
+
+                            db.query(Document).filter(Document.project_id == proj_id).delete(synchronize_session=False)
+                            db.query(ProjectACL).filter(ProjectACL.project_id == proj_id).delete(synchronize_session=False)
+
+                            db.delete(proj)
+                            db.commit()
+                        except Exception as e:
+                            db.rollback()
+                            print(f"❌ Ошибка удаления проекта {folder_slug}: {e}")
+                            flash("Ошибка при удалении проекта. Изменения отменены.", "error")
+                            return redirect(url_for("projects.projects"))
+
                         if os.path.exists(proj_path):
-                            shutil.rmtree(proj_path, ignore_errors=True)
-                        db.delete(proj)
+                            try:
+                                shutil.rmtree(proj_path, ignore_errors=True)
+                            except Exception as e:
+                                print(f"⚠️ Не удалось удалить папку с диска {proj_path}: {e}")
+
                         flash("Проект удалён.", "success")
                     else:
                         flash("Нет прав или папка не найдена.", "error")
@@ -248,19 +307,19 @@ def projects():
                     if proj and can_write(db, user, proj):
                         old_slug = proj.slug
                         new_slug = slugify(new_name)
-                        
+
                         old_dir = os.path.join(UPLOAD_FOLDER, old_slug)
                         new_dir = os.path.join(UPLOAD_FOLDER, new_slug)
                         if os.path.exists(old_dir):
                             os.rename(old_dir, new_dir)
-                        
+
                         proj.name = new_name
                         proj.slug = new_slug
-                        
+
                         docs = db.query(Document).filter_by(project_id=proj.id).all()
                         for d in docs:
                             d.rel_path = d.rel_path.replace(f"{old_slug}/", f"{new_slug}/", 1)
-                            
+
                         flash("Папка успешно переименована.", "success")
                     else:
                         flash("Ошибка прав или папка не найдена.", "error")
@@ -290,14 +349,12 @@ def projects():
             elif action == "save_file":
                 doc_id = request.form.get("doc_id")
                 new_content = request.form.get("content", "")
-                
-                # ИСПРАВЛЕНИЕ: Убираем двойные переносы строк, которые шлет браузер
+
                 new_content = new_content.replace('\r\n', '\n')
-                new_content = new_content.strip() 
-                
+                new_content = new_content.strip()
+
                 doc = db.query(Document).filter_by(id=doc_id).first()
                 if doc:
-                    # Проверка прав: файлы без папки может редактировать только админ
                     can_edit = False
                     if doc.project_id is None:
                         if user.role == "admin":
@@ -306,19 +363,18 @@ def projects():
                         proj = db.query(Project).filter_by(id=doc.project_id).first()
                         if proj and can_write(db, user, proj):
                             can_edit = True
-                    
+
                     if can_edit:
                         file_path = os.path.join(UPLOAD_FOLDER, doc.rel_path)
                         if os.path.exists(file_path):
-                            # ИСПРАВЛЕНИЕ: newline='\n' запрещает Python'у конвертировать переносы строк
                             with open(file_path, "w", encoding="utf-8", newline='\n') as f:
                                 f.write(new_content)
-                            
-                            doc.status = "ready" # Сразу ставим готовность, чтобы не висело
+
+                            doc.status = "ready"
                             doc.version += 1
                             doc.size_bytes = os.path.getsize(file_path)
                             db.commit()
-                            
+
                             start_file_processing(doc.id, file_path)
                             flash("Файл сохранён и отправлен на переиндексацию.", "success")
                         else:
@@ -326,6 +382,7 @@ def projects():
                     else:
                         flash("Нет прав на редактирование файла.", "error")
                 return redirect(url_for("projects.projects", folder=current_folder, view=doc.rel_path if doc else ""))
+
             elif action == "set_file_acl":
                 doc_id = request.form.get("doc_id")
                 target_user = request.form.get("username", "").strip()
@@ -333,7 +390,6 @@ def projects():
 
                 doc = db.query(Document).filter_by(id=doc_id).first()
                 if doc:
-                    # Только админ или владелец папки может менять права на файл
                     perm = get_document_permission(db, user, doc)
                     if user.role == "admin" or perm == "owner":
                         target_u = db.query(User).filter_by(username=target_user).first()
@@ -350,28 +406,20 @@ def projects():
                         flash("Нет прав на управление этим файлом.", "error")
                 return redirect(url_for("projects.projects", folder=current_folder))
 
-
         # ===== GET =====
         view_filename = request.args.get("path", "") or request.args.get("view", "")
         viewed_file = None
-        
+
         if view_filename:
             doc = db.query(Document).filter_by(rel_path=view_filename).first()
-            if not doc:
-                doc = db.query(Document).filter(Document.rel_path.like(f"%{view_filename}")).first()
 
             if doc:
                 perm = get_document_permission(db, user, doc)
-                
-                if perm == "deny":
-                    flash(f"Доступ к файлу «{doc.filename}» заблокирован администратором.", "error")
-                    return redirect(url_for("projects.projects", folder=current_folder))
-                
+
                 if perm not in ("owner", "editor", "viewer"):
-                    flash("У вас нет прав на просмотр этого файла.", "error")
+                    flash("Файл не найден или у вас нет прав на его просмотр.", "error")
                     return redirect(url_for("projects.projects", folder=current_folder))
 
-                # Если доступ есть, читаем файл
                 view_path = os.path.join(UPLOAD_FOLDER, doc.rel_path)
                 if os.path.isfile(view_path):
                     try:
@@ -380,26 +428,25 @@ def projects():
                     except UnicodeDecodeError:
                         with open(view_path, "r", encoding="cp1251", errors="replace") as f:
                             content = f.read()
-                    
+
                     can_edit = perm in ("owner", "editor")
-                    
+
                     viewed_file = {
                         "doc_id": doc.id,
-                        "name": doc.rel_path, 
+                        "name": doc.rel_path,
                         "content": content,
                         "can_edit": can_edit
                     }
 
         folders = []
         files = []
-        
+
         if current_project:
             docs = db.query(Document).filter_by(project_id=current_project.id).all()
         else:
+            access_ids = [p.id for p in get_allowed_projects(db, user)]
             query = db.query(Document)
             if user.role != "admin":
-                acl_ids = db.query(ProjectACL.project_id).filter_by(user_id=user.id).subquery()
-                access_ids = [p.id for p in db.query(Project.id).filter((Project.owner_id == user.id) | (Project.id.in_(acl_ids))).all()]
                 query = query.filter((Document.project_id.is_(None)) | (Document.project_id.in_(access_ids)))
             docs = query.all()
 
@@ -412,9 +459,9 @@ def projects():
             if d.status == "ready": status_idx = 2
             elif d.status == "processing": status_idx = 1
             elif d.status == "error": status_idx = 3
-            
+
             proj = db.query(Project).filter_by(id=d.project_id).first() if d.project_id else None
-            
+
             if proj is None:
                 display_name = d.filename
             elif current_project:
@@ -432,14 +479,9 @@ def projects():
                 "status_index": status_idx,
                 "folder": proj.slug if proj else ""
             })
-        
+
         if not current_project:
-            query = db.query(Project)
-            if user.role != "admin":
-                acl_ids = db.query(ProjectACL.project_id).filter_by(user_id=user.id).subquery()
-                query = query.filter((Project.owner_id == user.id) | (Project.id.in_(acl_ids)))
-            
-            for p in query.all():
+            for p in get_allowed_projects(db, user):
                 folders.append({"name": p.name, "path": p.slug, "is_empty": False})
 
         all_users = [u.username for u in db.query(User).all()]
@@ -447,8 +489,8 @@ def projects():
         return render_template(
             "index.html", title="Проекты", folders=folders, files=files,
             current_folder=current_folder, parent_folder=None,
-            valid_statuses=VALID_STATUSES, viewed_file=viewed_file, 
-            conflict_data=None, descriptions={}, 
+            valid_statuses=VALID_STATUSES, viewed_file=viewed_file,
+            conflict_data=None, descriptions={},
             get_folder_permission=lambda u, p: get_user_permission(db, user, db.query(Project).filter_by(slug=p).first()),
             all_users=all_users
         )

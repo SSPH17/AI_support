@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import QueuePool
+from sqlalchemy import text
 
 # 1. Берем настройки из переменных окружения или ставим дефолтные
 # ВАЖНО: поменяй пароль на свой, если используешь локально
@@ -40,6 +41,16 @@ def get_db():
         raise
     finally:
         db.close()
+
+def db_available() -> bool:
+    """Быстрая проверка: можно ли выполнить SELECT 1."""
+    try:
+        with get_db() as db:
+            db.execute(text("SELECT 1"))
+        return True
+    except Exception as e:
+        print(f"[db] Недоступна: {e}")
+        return False
 
 def init_db():
     """Холодный старт: создает БД (если нет), расширения и таблицы."""

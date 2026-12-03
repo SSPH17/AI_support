@@ -44,7 +44,7 @@ def search_context(query: str, project_ids: list[int] = None, document_id: int =
             FROM chunks c
             WHERE
                 (:doc_filter IS NULL OR c.document_id = :doc_filter)
-                AND (:proj_filter IS NULL OR c.project_id = ANY(:proj_filter) OR c.project_id IS NULL)
+                AND (:proj_filter IS NULL OR c.project_id = ANY(:proj_filter))
         )
         SELECT *,
                (0.6 * vec_score + 0.4 * txt_score) AS final_score
