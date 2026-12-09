@@ -3,7 +3,7 @@ from datetime import datetime
 from sqlalchemy import (
     BigInteger, String, Text, Integer, ForeignKey, CHAR, func, DateTime, Identity
 )
-from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID, TSVECTOR
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from pgvector.sqlalchemy import Vector
 
@@ -71,6 +71,7 @@ class Chunk(Base):
     content: Mapped[str] = mapped_column(Text)
     token_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
     embedding = mapped_column(Vector(312))
+    tsv = mapped_column(TSVECTOR, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     
     document: Mapped["Document"] = relationship(back_populates="chunks")

@@ -1,17 +1,23 @@
 import os
+from dotenv import load_dotenv
 from contextlib import contextmanager
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import QueuePool
-from sqlalchemy import text
 
-# 1. Берем настройки из переменных окружения или ставим дефолтные
-# ВАЖНО: поменяй пароль на свой, если используешь локально
-DB_USER = os.getenv("DB_USER", "SSPH")
-DB_PASS = os.getenv("DB_PASS", "194500194500Aa")
+# Загружаем переменные из .env
+load_dotenv()
+
+# Берем настройки ТОЛЬКО из переменных окружения. 
+# Если их нет - программа выдаст ошибку, а не будет использовать дефолтный пароль.
+DB_USER = os.getenv("DB_USER")
+DB_PASS = os.getenv("DB_PASS")
 DB_HOST = os.getenv("DB_HOST", "localhost")
 DB_PORT = os.getenv("DB_PORT", "5432")
 DB_NAME = os.getenv("DB_NAME", "AI_support")
+
+if not DB_USER or not DB_PASS:
+    raise ValueError("❌ Ошибка: DB_USER и DB_PASS должны быть заданы в файле .env!")
 
 # URL для подключения к самой базе
 DATABASE_URL = f"postgresql+psycopg2://{DB_USER}:{DB_PASS}@{DB_HOST}:{DB_PORT}/{DB_NAME}"

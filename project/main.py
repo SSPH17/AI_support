@@ -15,7 +15,7 @@ sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
 sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8')
 
 app = Flask(__name__)
-app.secret_key = 'super_secret_key'
+app.secret_key = os.getenv("FLASK_SECRET_KEY", "default_fallback_secret")
 app.config['MAX_CONTENT_LENGTH'] = 512 * 1024 * 1024
 
 # ============================================================

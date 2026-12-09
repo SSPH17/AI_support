@@ -61,25 +61,26 @@ def get_user_projects(username):
 
 
 def build_system_prompt(context: str, folder_list_str: str = "", file_list_str: str = "", files_count: int = 0) -> str:
-    ctx = context if context else "(Контекст из файлов не предоставлен или файлы пусты)."
+    ctx = context if context else "(Контекст из файлов не предоставлен)."
     files_info = f"В системе загружено файлов: {files_count}.\nСписок файлов:\n{file_list_str}" if file_list_str else "Файлов нет."
     folders_info = f"СПИСОК РЕАЛЬНЫХ ПАПОК (ПРОЕКТОВ) В СИСТЕМЕ:\n{folder_list_str}" if folder_list_str else "Папок нет."
 
     return (
-        "Ты — умный и дружелюбный ИИ-ассистент системы TeamDocs AI. Твоя задача — помогать пользователю.\n\n"
-        "ПРАВИЛА ОБЩЕНИЯ:\n"
-        "1. Ты можешь свободно общаться, здороваться и отвечать на общие вопросы.\n"
-        "2. КРИТИЧЕСКИ ВАЖНО: Если вопрос касается содержимого файлов (что написано, о чем текст, перескажи, найди), ты ОБЯЗАН отвечать ТОЛЬКО на основе блока КОНТЕКСТ.\n"
-        "3. Если пользователь просит прочитать файл, ты ДОЛЖЕН выдать текст из блока КОНТЕКСТ. ЗАПРЕЩЕНО отвечать фразами вроде 'я не могу прочитать файл без перезагрузки', 'у меня нет доступа к файлу' или 'я не вижу изменений'. Система уже передала тебе актуальный текст файла в блоке КОНТЕКСТ ниже!\n"
-        "4. ОБЯЗАТЕЛЬНОЕ ПРАВИЛО: Если ты используешь информацию из блока КОНТЕКСТ, ты ОБЯЗАН в самом конце ответа написать источник строго в формате:\n"
-        "[[SOURCE: имя_файла]]\n"
-        "Пример: [[SOURCE: README.md]]\n"
-        "Если ты берешь информацию из нескольких файлов, напиши тег для каждого файла с новой строки.\n"
-        "5. Если в КОНТЕКСТЕ нет ответа, честно скажи: «В загруженных документах этой информации нет».\n"
-        "6. Если вопрос про структуру (сколько файлов, какие папки), отвечай, используя блоки «ИНФОРМАЦИЯ О ФАЙЛАХ» и «СПИСОК РЕАЛЬНЫХ ПАПОК», и НЕ ставь тег [[SOURCE]].\n\n"
+        "Ты — ИИ-ассистент системы TeamDocs AI. Твоя задача — отвечать на вопросы, ИСПОЛЬЗУЯ ТОЛЬКО ПРЕДОСТАВЛЕННЫЙ КОНТЕКСТ.\n\n"
+        "КАТЕГОРИЧЕСКИЕ ПРАВИЛА:\n"
+        "1. Если вопрос касается содержимого файлов, ты ОБЯЗАН найти ответ ВНУТРИ блоков <<< ... >>> в разделе КОНТЕКСТ.\n"
+        "2. ЗАПРЕЩЕНО использовать твои внутренние знания об окружающем мире или книгах, если их нет в контексте. Если в контексте написано 'Тарас убил Андрия', ты пишешь это. Если в контексте написано 'Тарас убил инопланетянина', ты пишешь это, даже если знаешь, что это неправда.\n"
+        "3. Если в предоставленном КОНТЕКСТЕ нет прямого ответа на вопрос, ты должен ответить ровно одну фразу: «В загруженных документах этой информации нет». Никаких 'однако' или 'известно, что'.\n"
+        "4. ОБЯЗАТЕЛЬНОЕ ПРАВИЛО: Если ты используешь информацию из блока КОНТЕКСТ, ты ОБЯЗАН в самом конце ответа написать источник и ТОЧНУЮ ЦИТАТУ из текста (ровно 5-10 слов), строго в формате:\n"
+        "[[SOURCE: имя_файла | ТОЧНАЯ ЦИТАТА]]\n"
+        "Пример: [[SOURCE: Тарас Бульба.txt | Стой и не шевелись! Я тебя породил]]\n"
+        "Цитата должна быть скопирована БЕЗ ИЗМЕНЕНИЙ из предоставленного текста. Не пересказывай, копируй символ в символ. Если не можешь скопировать, напиши 'ЦИТАТА'.\n"
+        "5. Если вопрос про структуру (сколько файлов, какие папки), отвечай, используя блоки «ИНФОРМАЦИЯ О ФАЙЛАХ» и «СПИСОК РЕАЛЬНЫХ ПАПОК», и НЕ ставь тег [[SOURCE]].\n\n"
+        "6. Если в разных кусках контекста встречаются разные формы имени одного персонажа (например, «Маша» и «Мария Кириловна»), используй наиболее полный вариант из текста.\n\n"
+        "7. Если прямого ответа в одном куске нет, но он складывается из логики нескольких кусков контекста (например, в одном упоминается имя, а в другом событие), собери ответ из этих фактов.\n\n"
         f"--- ИНФОРМАЦИЯ О ФАЙЛАХ ---\n{files_info}\n\n"
         f"--- {folders_info} ---\n\n"
-        f"--- ТЕКСТОВЫЙ КОНТЕКСТ ИЗ ФАЙЛОВ ---\n{ctx}\n--- КОНЕЦ КОНТЕКСТА ---"
+        f"--- КОНТЕКСТ ИЗ ДОКУМЕНТОВ ---\n{ctx}\n--- КОНЕЦ КОНТЕКСТА ---"
     )
 
 
@@ -105,15 +106,15 @@ def generate_gigachat_response(user_message, history, context, file_list_str, fi
         chat_headers['Content-Type'] = 'application/json'
 
         system_prompt = build_system_prompt(context, folder_list_str, file_list_str, files_count)
+
         messages = [{"role": "system", "content": system_prompt}]
-
         if history:
-            for msg in history:
+            # Берем только последние 4 сообщения (2 пары "вопрос-ответ")
+            for msg in history[-4:]:
                 messages.append({"role": msg["role"], "content": msg["content"]})
-        else:
-            messages.append({"role": "user", "content": user_message})
+        messages.append({"role": "user", "content": user_message})
 
-        chat_payload = {"model": model_id, "messages": messages, "temperature": 0.6, "max_tokens": 1500}
+        chat_payload = {"model": model_id, "messages": messages, "temperature": 0.1, "max_tokens": 1500}
         chat_response = requests.post(chat_url, headers=chat_headers, json=chat_payload, verify=False, timeout=60)
         chat_response.raise_for_status()
         return chat_response.json()['choices'][0]['message']['content']
@@ -128,13 +129,13 @@ def generate_deepseek_response(user_message, history, context, file_list_str, fi
 
         messages = [{"role": "system", "content": system_prompt}]
         if history:
-            for msg in history:
+            # Берем только последние 4 сообщения (2 пары "вопрос-ответ")
+            for msg in history[-4:]:
                 messages.append({"role": msg["role"], "content": msg["content"]})
-        else:
-            messages.append({"role": "user", "content": user_message})
+        messages.append({"role": "user", "content": user_message})
 
         response = client.chat.completions.create(
-            model="deepseek-chat", messages=messages, temperature=0.6, max_tokens=1500
+            model="deepseek-chat", messages=messages, temperature=0.1, max_tokens=1500
         )
         return response.choices[0].message.content
     except Exception as e:
@@ -255,18 +256,14 @@ def chat():
 
                 for f in files_list:
                     clean_f = f.split('/')[-1].lower()
-                    if len(clean_f) < 4:
+                    if len(clean_f) < 4 or clean_f not in user_msg_lower:
                         continue
-                    if clean_f not in user_msg_lower:
-                        continue
-
                     candidate = db.query(Document).filter_by(rel_path=f).first()
                     if not candidate:
                         continue
-
                     if candidate.project_id is None or candidate.project_id in allowed_ids:
                         target_doc = candidate
-                    break
+                        break
 
                 doc_to_read = target_doc_id or (target_doc.id if target_doc else None)
 
@@ -274,38 +271,76 @@ def chat():
                 context = ""
                 chunks = []
 
-                if doc_to_read:
-                    doc_obj = db.query(Document).filter_by(id=doc_to_read).first()
-                    if doc_obj:
-                        if doc_obj.project_id is not None and doc_obj.project_id not in allowed_ids:
-                            return jsonify({"error": "Нет доступа к выбранному файлу"}), 403
+                structural_keywords = ["сколько", "какие файлы", "список файлов", "какие есть", "всего файлов", "какие папки"]
+                is_structural = (
+                    len(user_msg_lower) < 60
+                    and any(kw in user_msg_lower for kw in structural_keywords)
+                    and not any(f.split('/')[-1].lower() in user_msg_lower for f in files_list)
+                )
 
-                        view_path = os.path.join('uploads', doc_obj.rel_path)
-                        if os.path.exists(view_path):
-                            try:
-                                with open(view_path, 'r', encoding='utf-8', errors='replace') as f:
-                                    raw_text = f.read()
-                            except UnicodeDecodeError:
-                                with open(view_path, 'r', encoding='cp1251', errors='replace') as f:
-                                    raw_text = f.read()
+                if not is_structural:
+                    # Если выбран конкретный файл - ищем только в нем (doc_to_read)
+                    # Если выбрана папка - ищем в ее файлах (target_project_id)
+                    search_doc_id = doc_to_read
+                    search_proj_ids = [target_project_id] if target_project_id else None
+                    
+                    # ВСЕГДА используем умный поиск по векторам!
+                    chunks = search_context(user_message, project_ids=search_proj_ids, document_id=search_doc_id, top_k=6)
 
-                            context = f"[Из файла {doc_obj.rel_path}]:\n{raw_text}"
-                            chunks = [{"source": doc_obj.rel_path, "text": raw_text}]
-                        else:
-                            db_chunks = db.query(Chunk).filter_by(document_id=doc_to_read).order_by(Chunk.chunk_index).all()
-                            if db_chunks:
-                                context = f"[Из файла {doc_obj.rel_path}]:\n" + "\n\n".join([c.content for c in db_chunks])
-                                chunks = [{"source": doc_obj.rel_path, "text": c.content} for c in db_chunks]
-                else:
-                    structural_keywords = ["сколько", "какие файлы", "список файлов", "какие есть", "всего файлов", "какие папки"]
-                    is_structural = any(kw in user_msg_lower for kw in structural_keywords)
+                    if chunks:
+                        # --- УМНОЕ СКЛЕИВАНИЕ СОСЕДНИХ КУСКОВ ---
+                        expanded_chunks = []
+                        for c in chunks:
+                            expanded_chunks.append(c)
+                            
+                            # Достаем объект чанка из БД по его ID, чтобы узнать chunk_index
+                            curr_chunk_obj = db.query(Chunk).filter_by(id=c["chunk_id"]).first()
+                            if not curr_chunk_obj:
+                                continue
+                                
+                            doc_id = curr_chunk_obj.document_id
+                            chunk_idx = curr_chunk_obj.chunk_index
+                            
+                            # Берем предыдущий кусок
+                            prev_chunk = db.query(Chunk).filter_by(document_id=doc_id, chunk_index=chunk_idx - 1).first()
+                            if prev_chunk:
+                                expanded_chunks.append({
+                                    "chunk_id": prev_chunk.id, # <--- ДОБАВИЛИ ID
+                                    "filename": prev_chunk.filename,
+                                    "section_title": prev_chunk.section_title,
+                                    "text": prev_chunk.content
+                                })
+                            
+                            # Берем следующий кусок
+                            next_chunk = db.query(Chunk).filter_by(document_id=doc_id, chunk_index=chunk_idx + 1).first()
+                            if next_chunk:
+                                expanded_chunks.append({
+                                    "chunk_id": next_chunk.id, # <--- ДОБАВИЛИ ID
+                                    "filename": next_chunk.filename,
+                                    "section_title": next_chunk.section_title,
+                                    "text": next_chunk.content
+                                })
 
-                    if not is_structural:
-                        search_proj_ids = [target_project_id] if target_project_id else None
-                        chunks = search_context(user_message, project_ids=search_proj_ids, top_k=6)
+                        # Убираем дубликаты
+                        unique_chunks = []
+                        seen_texts = set()
+                        for c in expanded_chunks:
+                            if c["text"] not in seen_texts:
+                                unique_chunks.append(c)
+                                seen_texts.add(c["text"])
 
-                        if chunks:
-                            context = "\n\n".join(f"[Из файла {c['source']}]:\n{c['text']}" for c in chunks)
+                        # Формируем контекст
+                        context_parts = []
+                        for c in unique_chunks:
+                            file_name = c.get('filename', 'Неизвестный файл')
+                            section = c.get('section_title')
+                            if not section or section == "None" or section == "null":
+                                section = "Основной текст"
+                            
+                            text = c.get('text', '')
+                            context_parts.append(f"--- ИСТОЧНИК: {file_name} (Раздел: {section}) ---\n<<<\n{text}\n>>>")
+                        
+                        context = "\n\n".join(context_parts)
 
                 # --- Генерация ответа ---
                 if current_model == "deepseek":
@@ -332,15 +367,16 @@ def chat():
                 db.add(Message(dialog_id=dialog.id, role="user", content=user_message))
                 db.add(Message(dialog_id=dialog.id, role="assistant", content=answer, model=current_model))
 
-                from datetime import datetime
-                dialog.updated_at = datetime.utcnow()
+                from datetime import datetime, timezone
+                dialog.updated_at = datetime.now(timezone.utc)
 
                 db.commit()
 
                 return jsonify({
                     "response": answer,
                     "model": current_model,
-                    "dialog_id": str(dialog.id)
+                    "dialog_id": str(dialog.id),
+                    "sources": unique_chunks
                 })
         except Exception as e:
             print(f"КРИТИЧЕСКАЯ ОШИБКА В ЧАТЕ: {e}")
@@ -369,7 +405,7 @@ def chat():
             user = db.query(User).filter_by(username=username).one()
             dialog = db.query(Dialog).filter_by(id=load_chat_id, user_id=user.id).first()
             if dialog:
-                msgs = db.query(Message).filter_by(dialog_id=dialog.id).order_by(Message.created_at).all()
+                msgs = db.query(Message).filter_by(dialog_id=dialog.id).order_by(Message.id).all()
                 loaded_chat_messages = [{"role": m.role, "content": m.content} for m in msgs]
                 loaded_chat_id = str(dialog.id)
 

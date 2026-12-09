@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>TeamDocs_AI</title>
     <script>
-      try {
+        try {
             const t = localStorage.getItem('theme');
             if (t === 'dark' || (!t && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
                 document.documentElement.classList.add('dark');
@@ -13,6 +13,13 @@
         } catch (e) {}
     </script>
     <link rel="stylesheet" href="../static/style.css">
+    <style>
+        /* Ярко-желтое выделение для поля с текстом */
+        #fileViewer::selection {
+            background-color: #ffeb3b !important; /* Ярко-желтый */
+            color: #000000 !important;            /* Черный текст */
+        }
+    </style>
 </head>
 <body>
     <header class="header">
@@ -222,34 +229,116 @@
 
                     <!-- ПРАВАЯ КОЛОНКА (Просмотр/Редактирование) -->
                     {% if viewed_file %}
-                    <div class="projects-side-col">
-                        <div class="viewer-box" style="margin-bottom: 0; height: 100%; display: flex; flex-direction: column; background-color: var(--bg-panel);">
-                            <div class="viewer-header" style="flex-shrink: 0; border-bottom: 1px solid var(--border-color); padding-bottom: 10px; margin-bottom: 10px;">
-                                <h3>📄 {{ viewed_file.name }}</h3>
-                                <a href="{{ url_for('projects.projects', folder=current_folder) }}" class="btn-close">✕ Закрыть</a>
-                            </div>
-                            
-                            <form action="{{ url_for('projects.projects', folder=current_folder) }}" method="POST" style="flex-grow: 1; display: flex; flex-direction: column; height: 100%;">
-                                <input type="hidden" name="action" value="save_file">
-                                <input type="hidden" name="doc_id" value="{{ viewed_file.doc_id }}">
+                        <div class="projects-side-col" style="height: 100%; display: flex; flex-direction: column;">
+                            <div class="viewer-box" style="margin-bottom: 0; height: 100%; display: flex; flex-direction: column; background-color: var(--bg-panel); overflow: hidden; border-radius: 10px; border: 1px solid var(--border-color);">
                                 
-                                <textarea name="content" style="flex-grow: 1; width: 100%; border: none; background: transparent; color: var(--text-main); font-family: Consolas, monospace; font-size: 14px; resize: none; outline: none; padding: 10px;">{{ viewed_file.content }}</textarea>
+                                <!-- Заголовок (всегда сверху) -->
+                                <div class="viewer-header" style="flex-shrink: 0; border-bottom: 1px solid var(--border-color); padding: 15px; margin-bottom: 0;">
+                                    <h3 style="margin: 0;">📄 {{ viewed_file.name }}</h3>
+                                    <a href="{{ url_for('projects.projects', folder=current_folder) }}" class="btn-close">✕ Закрыть</a>
+                                </div>
                                 
-                                {% if viewed_file.can_edit %}
-                                <div style="padding-top: 10px; text-align: right; flex-shrink: 0;">
-                                    <!-- ОБРАТИ ВНИМАНИЕ: type="submit" -->
-                                    <button type="submit" class="btn-primary" style="width: 100%; cursor: pointer;">💾 Сохранить изменения</button>
-                                </div>
-                                {% else %}
-                                <div style="padding-top: 10px; font-size: 12px; color: var(--text-muted); text-align: center; flex-shrink: 0;">
-                                    У вас нет прав на редактирование (только просмотр).
-                                </div>
-                                {% endif %}
-                            </form>
-                        </div>
-                    </div>
-                    {% endif %}
+                                <!-- Форма (занимает всё оставшееся место) -->
+                                <form action="{{ url_for('projects.projects', folder=current_folder) }}" method="POST" style="flex: 1; display: flex; flex-direction: column; min-height: 0;">
+                                    <input type="hidden" name="action" value="save_file">
+                                    <input type="hidden" name="doc_id" value="{{ viewed_file.doc_id }}">
+                                    
+                                    {% if highlight_text %}
+                                        <!-- Скрытое поле для сохранения -->
+                                        <textarea id="raw-content" name="content" style="display:none;">{{ viewed_file.content }}</textarea>
+                                        <!-- Область просмотра с прокруткой -->
+                                        <div id="fileViewer" data-highlight="{{ highlight_text | e }}" style="flex: 1; width: 100%; overflow-y: auto; font-family: Consolas, monospace; font-size: 14px; padding: 20px; white-space: pre-wrap; line-height: 1.6; outline: none;"></div>
+                                        
+                                        <script>
+                                            document.addEventListener("DOMContentLoaded", function() {
+                                                const rawText = document.getElementById('raw-content').value;
+                                                const displayDiv = document.getElementById('fileViewer');
+                                                const highlight = displayDiv.getAttribute('data-highlight');
+                                                
+                                                if (!highlight) {
+                                                    displayDiv.textContent = rawText;
+                                                    return;
+                                                }
 
+                                                let matchIndex = -1;
+                                                let matchLength = highlight.length;
+
+                                                // 1. Пробуем найти точное совпадение (вдруг повезет)
+                                                matchIndex = rawText.indexOf(highlight);
+
+                                                // 2. Если не нашли, ищем по первым 5 словам, игнорируя пунктуацию
+                                                if (matchIndex === -1) {
+                                                    const words = highlight.split(/\s+/)
+                                                        .map(w => w.replace(/[^a-zA-Zа-яА-ЯёЁ0-9]/g, '')) // Оставляем только буквы и цифры
+                                                        .filter(w => w.length > 1)
+                                                        .slice(0, 5); // Берем первые 5 слов
+                                                    
+                                                    if (words.length >= 3) {
+                                                        // Строим регулярку: слово1 \W+ слово2 \W+ слово3...
+                                                        // \W+ означает "любые пробелы, запятые, тире или переносы строк"
+                                                        const regexPattern = words.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\W{1,15}');
+                                                        const regex = new RegExp(regexPattern, 'i');
+                                                        
+                                                        const match = rawText.match(regex);
+                                                        if (match) {
+                                                            matchIndex = match.index;
+                                                            console.log("Нашли по 5 словам! Индекс:", matchIndex);
+                                                        }
+                                                    }
+                                                }
+
+                                                // 3. Если нашли - подсвечиваем
+                                                if (matchIndex !== -1) {
+                                                    const before = rawText.substring(0, matchIndex);
+                                                    const found = rawText.substring(matchIndex, matchIndex + matchLength);
+                                                    const after = rawText.substring(matchIndex + matchLength);
+                                                    
+                                                    const frag = document.createDocumentFragment();
+                                                    frag.appendChild(document.createTextNode(before));
+                                                    
+                                                    const mark = document.createElement('mark');
+                                                    mark.style.backgroundColor = '#ffeb3b';
+                                                    mark.style.color = 'black';
+                                                    mark.style.padding = '2px';
+                                                    mark.style.borderRadius = '3px';
+                                                    mark.textContent = found;
+                                                    frag.appendChild(mark);
+                                                    
+                                                    frag.appendChild(document.createTextNode(after));
+                                                    displayDiv.appendChild(frag);
+                                                    
+                                                    // Прокручиваем к маркеру
+                                                    setTimeout(() => {
+                                                        mark.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                                                    }, 100);
+                                                    
+                                                    return;
+                                                }
+                                                
+                                                // Если ничего не нашли (совсем плохой случай)
+                                                console.warn("Текст не найден даже по словам!");
+                                                displayDiv.textContent = rawText;
+                                            });
+                                        </script>
+                                    {% else %}
+                                        <!-- Режим редактирования -->
+                                        <textarea id="fileViewer" name="content" style="flex: 1; width: 100%; border: none; background: transparent; color: var(--text-main); font-family: Consolas, monospace; font-size: 14px; resize: none; outline: none; padding: 20px; overflow-y: auto;">{{ viewed_file.content }}</textarea>
+                                    {% endif %}
+                                    
+                                    <!-- Футер с кнопкой (всегда снизу) -->
+                                    {% if viewed_file.can_edit %}
+                                    <div style="padding: 15px; border-top: 1px solid var(--border-color); background: var(--bg-panel); flex-shrink: 0;">
+                                        <button type="submit" class="btn-primary" style="width: 100%; cursor: pointer; padding: 10px;">💾 Сохранить изменения</button>
+                                    </div>
+                                    {% else %}
+                                    <div style="padding: 15px; border-top: 1px solid var(--border-color); background: var(--bg-panel); flex-shrink: 0; font-size: 12px; color: var(--text-muted); text-align: center;">
+                                        У вас нет прав на редактирование (только просмотр).
+                                    </div>
+                                    {% endif %}
+                                </form>
+                            </div>
+                        </div>
+                    {% endif %}
                 </div> <!-- Конец projects-layout -->
 
                 <!-- СКРИПТЫ ДЛЯ ПРОЕКТОВ -->
@@ -487,48 +576,66 @@
 
                 <script>
                     // --- Функции (нужны до инициализации) ---
-                    function formatMessageContent(container, rawText) {
-                        const sourceRegex = /\[\[SOURCE:\s*([^\]]+)\]\]/gi;
-                        let match = sourceRegex.exec(rawText);
+                    function formatMessageContent(container, rawText, sources = []) {
+                        const sourceRegex = /\[\[SOURCE:\s*([^|\]]+)(?:\s*\|\s*([^\]]+))?\]\]/gi;
+                        const matches = [...rawText.matchAll(sourceRegex)];
                         
-                        if (match) {
-                            let cleanText = rawText.replace(sourceRegex, '').trim();
-                            container.innerHTML = '';
+                        let cleanText = rawText.replace(sourceRegex, '').trim();
+                        container.innerHTML = '';
+                        
+                        const textSpan = document.createElement('span');
+                        textSpan.style.whiteSpace = 'pre-wrap';
+                        textSpan.textContent = cleanText;
+                        container.appendChild(textSpan);
+                        
+                        if (matches.length > 0) {
+                            const linksContainer = document.createElement('div');
+                            linksContainer.style.marginTop = "10px";
+                            linksContainer.style.display = "flex";
+                            linksContainer.style.flexDirection = "column";
+                            linksContainer.style.gap = "5px";
                             
-                            const textSpan = document.createElement('span');
-                            textSpan.style.whiteSpace = 'pre-wrap';
-                            textSpan.textContent = cleanText;
-                            container.appendChild(textSpan);
+                            matches.forEach(match => {
+                                const rawPath = match[1].split('|')[0].trim(); 
+                                const safeFilePath = rawPath.replace(/\\/g, '/');
+                                const aiQuote = match[2] ? match[2].trim() : "";
+                                
+                                let url = `/Projects?view=${encodeURIComponent(safeFilePath)}`;
+                                let highlightParam = "";
+                                
+                                if (aiQuote && aiQuote.length > 3 && aiQuote !== "ЦИТАТА") {
+                                    // Берем цитату от ИИ
+                                    highlightParam = `&highlight=${encodeURIComponent(aiQuote)}`;
+                                } else if (sources && sources.length > 0) {
+                                    // Если ИИ не дал цитату, берем ID лучшего куска (запасной вариант)
+                                    const fileChunks = sources.filter(s => s.filename.includes(rawPath) || rawPath.includes(s.filename));
+                                    if (fileChunks.length > 0) {
+                                        fileChunks.sort((a, b) => (b.score || 0) - (a.score || 0));
+                                        highlightParam = `&chunk_id=${fileChunks[0].chunk_id}`;
+                                    }
+                                }
+                                
+                                url += highlightParam;
+                                
+                                const link = document.createElement('a');
+                                link.href = url;
+                                link.className = "source-link";
+                                link.textContent = `📄 Открыть источник: ${rawPath}`;
+                                linksContainer.appendChild(link);
+                            });
                             
-                            const filePath = match[1].trim();
-                            const linkContainer = document.createElement('div');
-                            linkContainer.style.marginTop = "10px";
-                            
-                            const link = document.createElement('a');
-                            const safeFilePath = filePath.replace(/\\/g, '/');
-                            link.href = `/Projects?view=${encodeURIComponent(safeFilePath)}`;
-                            link.className = "source-link";
-                            link.textContent = `📄 Открыть источник: ${filePath}`;
-                            
-                            linkContainer.appendChild(link);
-                            container.appendChild(linkContainer);
-                        } else {
-                            container.innerHTML = '';
-                            const textSpan = document.createElement('span');
-                            textSpan.style.whiteSpace = 'pre-wrap';
-                            textSpan.textContent = rawText;
-                            container.appendChild(textSpan);
+                            container.appendChild(linksContainer);
                         }
                     }
 
-                    function addMessage(text, role) {
+                    function addMessage(text, role, sources = []) {
                         const chatMessages = document.getElementById('chatMessages');
                         const msgDiv = document.createElement('div');
                         msgDiv.className = `message ${role === 'user' ? 'user-message' : 'assistant-message'}`;
                         const contentDiv = document.createElement('div');
                         contentDiv.className = 'message-content';
                         
-                        formatMessageContent(contentDiv, text);
+                        formatMessageContent(contentDiv, text, sources); // <--- Передаем источники сюда!
                         
                         msgDiv.appendChild(contentDiv);
                         chatMessages.appendChild(msgDiv);
@@ -556,12 +663,13 @@
                             const localMessagesRaw = localStorage.getItem('activeChatHistory');
                             
                             if (serverId || (localId && localMessagesRaw)) {
-                                if (localId && localMessagesRaw && localId === serverId) {
-                                    currentChatId = localId;
-                                    chatHistory = JSON.parse(localMessagesRaw);
-                                } else if (serverId) {
+                                if (serverId) {
                                     currentChatId = serverId;
                                     chatHistory = serverMessages;
+                                } else if (localId && localMessagesRaw) {
+                                    currentChatId = localId;
+                                    chatHistory = JSON.parse(localMessagesRaw);
+                                    window.history.replaceState(null, '', `/AI-Chat?load=${currentChatId}`);
                                 } else {
                                     currentChatId = localId;
                                     chatHistory = JSON.parse(localMessagesRaw);
@@ -620,7 +728,7 @@
                                 headers: { 'Content-Type': 'application/json' },
                                 body: JSON.stringify({ 
                                     message: text,
-                                    history: chatHistory.slice(-10),
+                                    history: chatHistory.slice(0, -1).slice(-10),
                                     folder: folder,
                                     file: file,
                                     dialog_id: currentChatId
@@ -630,7 +738,7 @@
                             loadingDiv.remove();
 
                             if (data.response) {
-                                addMessage(data.response, 'assistant');
+                                addMessage(data.response, 'assistant', data.sources);
                                 chatHistory.push({ role: 'assistant', content: data.response });
 
                                 if (data.dialog_id && !currentChatId) {
@@ -687,7 +795,7 @@
                     document.querySelectorAll('.msg-content').forEach(el => {
                         const rawText = el.getAttribute('data-raw-text');
                         if (rawText) {
-                            formatMessageContent(el, rawText);
+                            formatMessageContent(el, rawText, []); // Для истории передаем пустой массив
                         }
                     });
                 </script>

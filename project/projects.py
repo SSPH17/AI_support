@@ -40,13 +40,24 @@ def format_size(bytes_size):
         bytes_size /= 1024
     return f"{bytes_size:.2f} ГБ"
 
-def start_file_processing(doc_id: int, full_path: str):
-    with get_db() as db:
-        doc = db.get(Document, doc_id)
-        if doc:
-            doc.status = "pending"
+_active_processing = set()
 
-    thread = threading.Thread(target=index_document, args=(doc_id, full_path), daemon=True)
+def start_file_processing(doc_id: int, full_path: str):
+    # Если этот файл УЖЕ в процессе, не запускаем второй поток
+    if doc_id in _active_processing:
+        print(f"⚠️ Поток для файла {doc_id} уже запущен. Пропускаем дубликат.")
+        return
+        
+    _active_processing.add(doc_id)
+    
+    # Создаем функцию-обертку, чтобы в конце удалить ID из списка активных
+    def _run_indexing():
+        try:
+            index_document(doc_id, full_path)
+        finally:
+            _active_processing.discard(doc_id) # Убираем из списка после завершения
+
+    thread = threading.Thread(target=_run_indexing, daemon=True)
     thread.start()
 
 def get_document_permission(db, user, doc):
@@ -152,6 +163,7 @@ def projects():
                     return redirect(url_for("projects.projects", folder=current_folder))
 
                 success_count = 0
+                docs_to_process = []
                 for file in valid_files:
                     raw_path = file.filename.replace("\\", "/")
                     path_parts = [safe_filename(p) for p in raw_path.split("/") if p]
@@ -209,13 +221,19 @@ def projects():
                         db.add(doc)
 
                     db.flush()
-                    start_file_processing(doc.id, dest_path)
+                    docs_to_process.append({"id": doc.id, "path": dest_path}) 
                     success_count += 1
 
+
                 if success_count > 0:
+                    db.commit()
                     flash(f"Успешно загружено файлов: {success_count}.", "success")
+                    for item in docs_to_process:
+                        start_file_processing(item["id"], item["path"])
                 else:
                     flash("Нет подходящих файлов (.md, .txt).", "error")
+                    
+                return redirect(url_for("projects.projects", folder=current_folder)) # <--- ДОБАВИТЬ ЭТО
 
             elif action == "delete_file":
                 doc_id = request.form.get("doc_id")
@@ -408,7 +426,15 @@ def projects():
 
         # ===== GET =====
         view_filename = request.args.get("path", "") or request.args.get("view", "")
+        highlight_text = request.args.get("highlight", "")
+        chunk_id = request.args.get("chunk_id")
         viewed_file = None
+
+        # Если пришел ID куска, достаем его полный текст из базы (запасной вариант)
+        if chunk_id:
+            chunk = db.query(Chunk).filter_by(id=chunk_id).first()
+            if chunk:
+                highlight_text = chunk.content
 
         if view_filename:
             doc = db.query(Document).filter_by(rel_path=view_filename).first()
@@ -492,5 +518,6 @@ def projects():
             valid_statuses=VALID_STATUSES, viewed_file=viewed_file,
             conflict_data=None, descriptions={},
             get_folder_permission=lambda u, p: get_user_permission(db, user, db.query(Project).filter_by(slug=p).first()),
-            all_users=all_users
+            all_users=all_users,
+            highlight_text=highlight_text
         )
