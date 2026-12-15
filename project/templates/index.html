@@ -16,8 +16,8 @@
     <style>
         /* Ярко-желтое выделение для поля с текстом */
         #fileViewer::selection {
-            background-color: #ffeb3b !important; /* Ярко-желтый */
-            color: #000000 !important;            /* Черный текст */
+            background-color: #ffeb3b !important;
+            color: #000000 !important;
         }
     </style>
 </head>
@@ -47,20 +47,19 @@
             <a href="{{ url_for('settings.settings') }}" class="nav-item {{ 'active' if request.endpoint == 'settings.settings' else '' }}">Настройки</a>
         </nav>
         <main class="output-panel">
-                        {% if request.endpoint == 'projects.projects' %}
-                {% with messages = get_flashed_messages(with_categories=true) %}
-                    {% if messages %}
-                        {% for category, message in messages %}
-                            <div class="alert {{ 'alert-success' if category == 'success' else 'alert-error' }}">
-                                {{ message }}
-                            </div>
-                        {% endfor %}
-                    {% endif %}
-                {% endwith %}
+
+            <!-- Flash-сообщения теперь показываются как модальные окна -->
+            {% with messages = get_flashed_messages(with_categories=true) %}
+                {% if messages %}
+                    <script type="application/json" id="flash-messages-data">{{ messages | tojson }}</script>
+                {% endif %}
+            {% endwith %}
+
+            {% if request.endpoint == 'projects.projects' %}
 
                 <!-- ОСНОВНОЙ МАКЕТ С ДВУМЯ КОЛОНКАМИ -->
                 <div class="projects-layout {% if viewed_file %}split-view{% endif %}">
-                    
+
                     <!-- ЛЕВАЯ КОЛОНКА -->
                     <div class="projects-main-col">
                         <!-- Диалог выбора при совпадении имени файла -->
@@ -121,7 +120,7 @@
                                 <input type="hidden" name="action" value="upload_file">
                                 <input type="file" id="fileInput" name="files" accept=".md,.markdown,.txt" multiple style="display:none;">
                                 <button type="button" class="btn-secondary" onclick="document.getElementById('fileInput').click();">Выбрать файлы</button>
-                                
+
                                 <input type="file" id="folderInput" name="files" webkitdirectory directory multiple style="display:none;">
                                 <button type="button" class="btn-secondary" onclick="document.getElementById('folderInput').click();">Загрузить папку</button>
                             </form>
@@ -137,10 +136,10 @@
                                             <span class="folder-icon">📁</span>
                                             <span class="folder-name">{{ folder.name }}</span>
                                         </a>
-                                        
+
                                         <div style="display: flex; align-items: center; gap: 4px; padding-right: 8px;">
-                                            <button type="button" class="btn-folder-edit" title="Переименовать папку" 
-                                                    data-path="{{ folder.path | e }}" 
+                                            <button type="button" class="btn-folder-edit" title="Переименовать папку"
+                                                    data-path="{{ folder.path | e }}"
                                                     onclick="openRenameModal(this)">
                                                 ✎
                                             </button>
@@ -151,7 +150,7 @@
                                                     data-name="{{ folder.name | e }}"
                                                     onclick="openAclModal(this)">👥</button>
                                             {% endif %}
-                                            
+
                                             <form action="{{ url_for('projects.projects') }}" method="POST" class="inline-form delete-folder-form"
                                                     data-folder-name="{{ folder.name }}"
                                                     data-is-empty="{{ '1' if folder.is_empty else '0' }}">
@@ -206,9 +205,12 @@
                                                                 onclick="openFileAclModal(this)">🔒</button>
                                                     {% endif %}
 
-                                                    <form action="{{ url_for('projects.projects', folder=current_folder) }}" method="POST" class="inline-form" onsubmit="return confirm('Удалить файл «{{ file.name }}»?');"></form>
-
-                                                    <form action="{{ url_for('projects.projects', folder=current_folder) }}" method="POST" class="inline-form" onsubmit="return confirm('Удалить файл «{{ file.name }}»?');">
+                                                    <form action="{{ url_for('projects.projects', folder=current_folder) }}" method="POST" class="inline-form"
+                                                          data-confirm="1"
+                                                          data-confirm-title="Удаление файла"
+                                                          data-confirm-message="Удалить файл «{{ file.name }}»?"
+                                                          data-confirm-ok="Удалить"
+                                                          data-confirm-danger="1">
                                                         <input type="hidden" name="action" value="delete_file">
                                                         {% if file.doc_id %}
                                                             <input type="hidden" name="doc_id" value="{{ file.doc_id }}">
@@ -231,71 +233,97 @@
                     {% if viewed_file %}
                         <div class="projects-side-col" style="height: 100%; display: flex; flex-direction: column;">
                             <div class="viewer-box" style="margin-bottom: 0; height: 100%; display: flex; flex-direction: column; background-color: var(--bg-panel); overflow: hidden; border-radius: 10px; border: 1px solid var(--border-color);">
-                                
+
                                 <!-- Заголовок (всегда сверху) -->
                                 <div class="viewer-header" style="flex-shrink: 0; border-bottom: 1px solid var(--border-color); padding: 15px; margin-bottom: 0;">
                                     <h3 style="margin: 0;">📄 {{ viewed_file.name }}</h3>
                                     <a href="{{ url_for('projects.projects', folder=current_folder) }}" class="btn-close">✕ Закрыть</a>
                                 </div>
-                                
+
                                 <!-- Форма (занимает всё оставшееся место) -->
                                 <form action="{{ url_for('projects.projects', folder=current_folder) }}" method="POST" style="flex: 1; display: flex; flex-direction: column; min-height: 0;">
                                     <input type="hidden" name="action" value="save_file">
                                     <input type="hidden" name="doc_id" value="{{ viewed_file.doc_id }}">
-                                    
+
                                     {% if highlight_text %}
                                         <!-- Скрытое поле для сохранения -->
                                         <textarea id="raw-content" name="content" style="display:none;">{{ viewed_file.content }}</textarea>
                                         <!-- Область просмотра с прокруткой -->
-                                        <div id="fileViewer" data-highlight="{{ highlight_text | e }}" style="flex: 1; width: 100%; overflow-y: auto; font-family: Consolas, monospace; font-size: 14px; padding: 20px; white-space: pre-wrap; line-height: 1.6; outline: none;"></div>
-                                        
+                                        <div id="fileViewer"
+                                             data-highlight="{{ highlight_text | e }}"
+                                             data-chunk="{{ chunk_text | e if chunk_text else '' }}"
+                                             style="flex: 1; width: 100%; overflow-y: auto; font-family: Consolas, monospace; font-size: 14px; padding: 20px; white-space: pre-wrap; line-height: 1.6; outline: none;"></div>
+
                                         <script>
                                             document.addEventListener("DOMContentLoaded", function() {
                                                 const rawText = document.getElementById('raw-content').value;
                                                 const displayDiv = document.getElementById('fileViewer');
                                                 const highlight = displayDiv.getAttribute('data-highlight');
-                                                
-                                                if (!highlight) {
+                                                const chunkText = displayDiv.getAttribute('data-chunk');
+
+                                                if (!highlight && !chunkText) {
                                                     displayDiv.textContent = rawText;
                                                     return;
                                                 }
 
                                                 let matchIndex = -1;
-                                                let matchLength = highlight.length;
+                                                let matchLength = 0;
 
-                                                // 1. Пробуем найти точное совпадение (вдруг повезет)
-                                                matchIndex = rawText.indexOf(highlight);
+                                                // 1. Пытаемся найти точную цитату от ИИ
+                                                if (highlight && highlight.length > 3) {
+                                                    matchIndex = rawText.indexOf(highlight);
+                                                    if (matchIndex !== -1) matchLength = highlight.length;
+                                                }
 
-                                                // 2. Если не нашли, ищем по первым 5 словам, игнорируя пунктуацию
-                                                if (matchIndex === -1) {
+                                                // 2. Если не нашли, ищем по первым 5 словам цитаты
+                                                if (matchIndex === -1 && highlight) {
                                                     const words = highlight.split(/\s+/)
-                                                        .map(w => w.replace(/[^a-zA-Zа-яА-ЯёЁ0-9]/g, '')) // Оставляем только буквы и цифры
-                                                        .filter(w => w.length > 1)
-                                                        .slice(0, 5); // Берем первые 5 слов
-                                                    
+                                                        .map(w => w.replace(/[^a-zA-Zа-яА-ЯёЁ0-9]/g, ''))
+                                                        .filter(w => w.length > 2)
+                                                        .slice(0, 5);
+
                                                     if (words.length >= 3) {
-                                                        // Строим регулярку: слово1 \W+ слово2 \W+ слово3...
-                                                        // \W+ означает "любые пробелы, запятые, тире или переносы строк"
                                                         const regexPattern = words.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\W{1,15}');
                                                         const regex = new RegExp(regexPattern, 'i');
-                                                        
                                                         const match = rawText.match(regex);
                                                         if (match) {
                                                             matchIndex = match.index;
-                                                            console.log("Нашли по 5 словам! Индекс:", matchIndex);
+                                                            matchLength = match[0].length;
                                                         }
                                                     }
                                                 }
 
-                                                // 3. Если нашли - подсвечиваем
+                                                // 3. Если всё ещё не нашли, берём весь кусок из базы
+                                                if (matchIndex === -1 && chunkText) {
+                                                    matchIndex = rawText.indexOf(chunkText.substring(0, 100));
+                                                    if (matchIndex !== -1) matchLength = chunkText.length;
+                                                }
+
+                                                // 4. УМНОЕ РАСШИРЕНИЕ ДО ГРАНИЦ АБЗАЦА
                                                 if (matchIndex !== -1) {
+                                                    let startIndex = rawText.lastIndexOf('\n\n', matchIndex);
+                                                    if (startIndex === -1) startIndex = rawText.lastIndexOf('\n', matchIndex);
+
+                                                    let endIndex = rawText.indexOf('\n\n', matchIndex + matchLength);
+                                                    if (endIndex === -1) endIndex = rawText.indexOf('\n', matchIndex + matchLength);
+
+                                                    if (startIndex !== -1 || endIndex !== -1) {
+                                                        if (startIndex === -1) startIndex = Math.max(0, matchIndex - 200);
+                                                        else startIndex += 2;
+
+                                                        if (endIndex === -1) endIndex = Math.min(rawText.length, matchIndex + matchLength + 200);
+
+                                                        matchIndex = startIndex;
+                                                        matchLength = endIndex - startIndex;
+                                                    }
+
                                                     const before = rawText.substring(0, matchIndex);
                                                     const found = rawText.substring(matchIndex, matchIndex + matchLength);
                                                     const after = rawText.substring(matchIndex + matchLength);
-                                                    
+
                                                     const frag = document.createDocumentFragment();
                                                     frag.appendChild(document.createTextNode(before));
-                                                    
+
                                                     const mark = document.createElement('mark');
                                                     mark.style.backgroundColor = '#ffeb3b';
                                                     mark.style.color = 'black';
@@ -303,20 +331,16 @@
                                                     mark.style.borderRadius = '3px';
                                                     mark.textContent = found;
                                                     frag.appendChild(mark);
-                                                    
+
                                                     frag.appendChild(document.createTextNode(after));
                                                     displayDiv.appendChild(frag);
-                                                    
-                                                    // Прокручиваем к маркеру
+
                                                     setTimeout(() => {
                                                         mark.scrollIntoView({ behavior: 'smooth', block: 'center' });
                                                     }, 100);
-                                                    
                                                     return;
                                                 }
-                                                
-                                                // Если ничего не нашли (совсем плохой случай)
-                                                console.warn("Текст не найден даже по словам!");
+
                                                 displayDiv.textContent = rawText;
                                             });
                                         </script>
@@ -324,7 +348,7 @@
                                         <!-- Режим редактирования -->
                                         <textarea id="fileViewer" name="content" style="flex: 1; width: 100%; border: none; background: transparent; color: var(--text-main); font-family: Consolas, monospace; font-size: 14px; resize: none; outline: none; padding: 20px; overflow-y: auto;">{{ viewed_file.content }}</textarea>
                                     {% endif %}
-                                    
+
                                     <!-- Футер с кнопкой (всегда снизу) -->
                                     {% if viewed_file.can_edit %}
                                     <div style="padding: 15px; border-top: 1px solid var(--border-color); background: var(--bg-panel); flex-shrink: 0;">
@@ -346,7 +370,7 @@
                     const fileInput = document.getElementById('fileInput');
                     const folderInput = document.getElementById('folderInput');
                     const uploadForm = document.getElementById('uploadForm');
-                    
+
                     const maxBytes = 512 * 1024 * 1024;
 
                     function validateFiles(files) {
@@ -358,12 +382,12 @@
                             const fileName = file.name.toLowerCase();
                             const isValidExt = fileName.endsWith('.md') || fileName.endsWith('.markdown') || fileName.endsWith('.txt');
                             if (!isValidExt && !fileName.startsWith('.')) {
-                                alert(`Неподдерживаемый формат файла: ${file.name}. Разрешены только .md, .markdown и .txt.`);
+                                showCustomAlert('Неподдерживаемый формат', `Файл «${file.name}». Разрешены только .md, .markdown и .txt.`);
                                 return false;
                             }
                         }
                         if (totalSize > maxBytes) {
-                            alert('Общий размер слишком велик! Максимально допустимый размер — 512 МБ.');
+                            showCustomAlert('Слишком большой размер', 'Общий размер слишком велик! Максимально допустимый размер — 512 МБ.');
                             return false;
                         }
                         return true;
@@ -372,25 +396,24 @@
                     if (fileInput) {
                         fileInput.addEventListener('change', function() {
                             if (validateFiles(this.files)) uploadForm.submit();
-                            this.value = ''; 
+                            this.value = '';
                         });
                     }
 
                     if (folderInput) {
                         folderInput.addEventListener('change', function() {
                             if (validateFiles(this.files)) uploadForm.submit();
-                            this.value = ''; 
+                            this.value = '';
                         });
                     }
 
                     // --- DRAG AND DROP ---
                     const dropZone = document.getElementById('dropZone');
-                    
+
                     async function readEntriesRecursively(entry) {
                         if (entry.isFile) {
                             return await new Promise((resolve, reject) => {
                                 entry.file(f => {
-                                    // Сохраняем относительный путь для папок
                                     f._relPath = entry.fullPath.replace(/^\//, '');
                                     resolve([f]);
                                 }, reject);
@@ -432,10 +455,9 @@
 
                         const fd = new FormData();
                         fd.append('action', 'upload_file');
-                        
+
                         for (let i = 0; i < fileList.length; i++) {
                             const f = fileList[i];
-                            // Важно: сохраняем относительный путь для папок
                             const relPath = f.webkitRelativePath || f._relPath || f.name;
                             fd.append('files', f, relPath);
                         }
@@ -449,10 +471,9 @@
                                 redirect: 'follow',
                                 credentials: 'same-origin'
                             });
-                            // После загрузки перезагружаем страницу, чтобы обновить статусы
                             window.location.reload();
                         } catch (e) {
-                            alert('Ошибка загрузки: ' + e.message);
+                            showCustomAlert('Ошибка загрузки', e.message);
                             if (dropZone) dropZone.classList.remove('uploading');
                         }
                     }
@@ -460,7 +481,6 @@
                     if (dropZone) {
                         let dragCounter = 0;
 
-                        // Клик по зоне = открыть выбор файлов
                         dropZone.addEventListener('click', () => {
                             if (fileInput) fileInput.click();
                         });
@@ -495,11 +515,11 @@
                                 if (files.length) {
                                     await uploadFilesWithFetch(files);
                                 } else {
-                                    alert('Не удалось прочитать перетащенные файлы.');
+                                    showCustomAlert('Ошибка', 'Не удалось прочитать перетащенные файлы.');
                                 }
                             } catch (err) {
                                 console.error(err);
-                                alert('Ошибка при чтении файлов: ' + err.message);
+                                showCustomAlert('Ошибка чтения файлов', err.message);
                             }
                         });
                     }
@@ -509,15 +529,20 @@
                     if (hasActiveTasks && !document.querySelector('.conflict-box') && !isViewingFile) {
                         setTimeout(() => { window.location.reload(); }, 3000);
                     }
-                    
-                    document.querySelectorAll('.delete-folder-form').forEach(form => {
-                        form.addEventListener('submit', function(e) {
-                            const name = this.dataset.folderName;
-                            const isEmpty = this.dataset.isEmpty === '1';
+
+                    // Удаление папки — через модалку
+                    document.querySelectorAll('.delete-folder-form').forEach(function(form) {
+                        form.addEventListener('submit', async function(e) {
+                            e.preventDefault();
+                            const name = form.dataset.folderName;
+                            const isEmpty = form.dataset.isEmpty === '1';
                             const message = isEmpty
                                 ? `Удалить пустую папку «${name}»?`
                                 : `ВНИМАНИЕ: Папка «${name}» не пуста! Удалить её вместе со всеми вложенными файлами и папками?`;
-                            if (!confirm(message)) e.preventDefault();
+                            const ok = await showCustomConfirm('Удаление папки', message, 'Удалить', 'Отмена', true);
+                            if (ok) {
+                                form.submit();
+                            }
                         });
                     });
                 </script>
@@ -525,24 +550,25 @@
             {% elif request.endpoint == 'ai_chat.chat' %}
                 <script type="application/json" id="chat-data-messages">{{ loaded_chat_messages | tojson | safe if loaded_chat_messages else "[]" }}</script>
                 <script type="application/json" id="chat-data-id">{{ loaded_chat_id | tojson | safe if loaded_chat_id else "null" }}</script>
+                <script type="application/json" id="server-run-id">{{ server_run_id | default('') | tojson | safe }}</script>
                 <div class="chat-container">
                     <div class="chat-header">
                         <div style="display: flex; align-items: center; gap: 15px;">
                             <h2>AI-Чат <span style="font-size: 14px; font-weight: normal; color: var(--text-muted);">(Модель: {{ current_model | default('GigaChat', true) | title }})</span></h2>
                             <button id="newChatBtn" class="btn-secondary" style="font-size: 12px; padding: 5px 10px;">+ Новый чат</button>
                         </div>
-                        
+
                         <div class="rag-selector">
                             <label for="sourceSelect">Искать в:</label>
                             <select id="sourceSelect">
                                 <option value="">Все файлы (общий поиск)</option>
-                                
+
                                 <optgroup label="Файлы">
                                     {% for file in project_files %}
                                         <option value="file:{{ file }}">📄 {{ file }}</option>
                                     {% endfor %}
                                 </optgroup>
-                                
+
                                 <optgroup label="Папки (проекты)">
                                     {% for folder in project_folders %}
                                         <option value="folder:{{ folder }}">📁 {{ folder }}</option>
@@ -551,23 +577,21 @@
                             </select>
                         </div>
                     </div>
-                    
+
                     <div class="chat-messages" id="chatMessages">
-                                                {% if loaded_chat_messages %}
-                            <!-- Если загружаем историю, выводим сообщения из неё -->
+                        {% if loaded_chat_messages %}
                             {% for msg in loaded_chat_messages %}
                                 <div class="message {{ 'user-message' if msg.role == 'user' else 'assistant-message' }}">
                                     <div class="message-content msg-content" data-raw-text="{{ msg.content | e }}">{{ msg.content }}</div>
                                 </div>
                             {% endfor %}
                         {% else %}
-                            <!-- Если чат новый, выводим приветствие -->
                             <div class="message assistant-message">
                                 <div class="message-content">Привет! Я ИИ-ассистент. Выберите папку проекта, и я смогу отвечать на вопросы по документам внутри неё.</div>
                             </div>
                         {% endif %}
                     </div>
-                    
+
                     <div class="chat-input-area">
                         <textarea id="chatInput" placeholder="Введите ваш вопрос..." rows="1"></textarea>
                         <button id="sendBtn" class="btn-primary">Отправить</button>
@@ -575,55 +599,52 @@
                 </div>
 
                 <script>
-                    // --- Функции (нужны до инициализации) ---
+                    // --- Функции чата ---
                     function formatMessageContent(container, rawText, sources = []) {
                         const sourceRegex = /\[\[SOURCE:\s*([^|\]]+)(?:\s*\|\s*([^\]]+))?\]\]/gi;
                         const matches = [...rawText.matchAll(sourceRegex)];
-                        
+
                         let cleanText = rawText.replace(sourceRegex, '').trim();
                         container.innerHTML = '';
-                        
+
                         const textSpan = document.createElement('span');
                         textSpan.style.whiteSpace = 'pre-wrap';
                         textSpan.textContent = cleanText;
                         container.appendChild(textSpan);
-                        
+
                         if (matches.length > 0) {
                             const linksContainer = document.createElement('div');
                             linksContainer.style.marginTop = "10px";
                             linksContainer.style.display = "flex";
                             linksContainer.style.flexDirection = "column";
                             linksContainer.style.gap = "5px";
-                            
+
                             matches.forEach(match => {
-                                const rawPath = match[1].split('|')[0].trim(); 
+                                const rawPath = match[1].split('|')[0].trim();
                                 const safeFilePath = rawPath.replace(/\\/g, '/');
                                 const aiQuote = match[2] ? match[2].trim() : "";
-                                
+
                                 let url = `/Projects?view=${encodeURIComponent(safeFilePath)}`;
-                                let highlightParam = "";
-                                
+
                                 if (aiQuote && aiQuote.length > 3 && aiQuote !== "ЦИТАТА") {
-                                    // Берем цитату от ИИ
-                                    highlightParam = `&highlight=${encodeURIComponent(aiQuote)}`;
-                                } else if (sources && sources.length > 0) {
-                                    // Если ИИ не дал цитату, берем ID лучшего куска (запасной вариант)
-                                    const fileChunks = sources.filter(s => s.filename.includes(rawPath) || rawPath.includes(s.filename));
+                                    url += `&highlight=${encodeURIComponent(aiQuote)}`;
+                                }
+
+                                if (sources && sources.length > 0) {
+                                    const fileChunks = sources.filter(s => s.filename && (s.filename.includes(rawPath) || rawPath.includes(s.filename)));
                                     if (fileChunks.length > 0) {
                                         fileChunks.sort((a, b) => (b.score || 0) - (a.score || 0));
-                                        highlightParam = `&chunk_id=${fileChunks[0].chunk_id}`;
+                                        url += `&chunk_id=${fileChunks[0].chunk_id}`;
                                     }
                                 }
-                                
-                                url += highlightParam;
-                                
+
                                 const link = document.createElement('a');
                                 link.href = url;
                                 link.className = "source-link";
                                 link.textContent = `📄 Открыть источник: ${rawPath}`;
                                 linksContainer.appendChild(link);
                             });
-                            
+
                             container.appendChild(linksContainer);
                         }
                     }
@@ -634,15 +655,14 @@
                         msgDiv.className = `message ${role === 'user' ? 'user-message' : 'assistant-message'}`;
                         const contentDiv = document.createElement('div');
                         contentDiv.className = 'message-content';
-                        
-                        formatMessageContent(contentDiv, text, sources); // <--- Передаем источники сюда!
-                        
+
+                        formatMessageContent(contentDiv, text, sources);
+
                         msgDiv.appendChild(contentDiv);
                         chatMessages.appendChild(msgDiv);
                         chatMessages.scrollTop = chatMessages.scrollHeight;
                     }
 
-                    // --- Инициализация ---
                     const chatInput = document.getElementById('chatInput');
                     const sendBtn = document.getElementById('sendBtn');
                     const chatMessages = document.getElementById('chatMessages');
@@ -650,32 +670,42 @@
 
                     let chatHistory = [];
                     let currentChatId = null;
-                    
+
                     const msgScript = document.getElementById('chat-data-messages');
                     const idScript = document.getElementById('chat-data-id');
-                    
+                    const runIdScript = document.getElementById('server-run-id');
+
+                    const currentRunId = runIdScript ? JSON.parse(runIdScript.textContent || '""') : '';
+                    const savedRunId = sessionStorage.getItem('serverRunId');
+
+                    // Если сервер перезапускался — очищаем прошлый активный чат
+                    if (savedRunId && savedRunId !== currentRunId) {
+                        sessionStorage.removeItem('activeChatId');
+                        sessionStorage.removeItem('activeChatHistory');
+                    }
+                    if (currentRunId) {
+                        sessionStorage.setItem('serverRunId', currentRunId);
+                    }
+
                     if (msgScript && idScript) {
                         try {
                             const serverMessages = JSON.parse(msgScript.textContent) || [];
                             const serverId = JSON.parse(idScript.textContent);
-                            
-                            const localId = localStorage.getItem('activeChatId');
-                            const localMessagesRaw = localStorage.getItem('activeChatHistory');
-                            
-                            if (serverId || (localId && localMessagesRaw)) {
-                                if (serverId) {
-                                    currentChatId = serverId;
-                                    chatHistory = serverMessages;
-                                } else if (localId && localMessagesRaw) {
-                                    currentChatId = localId;
-                                    chatHistory = JSON.parse(localMessagesRaw);
-                                    window.history.replaceState(null, '', `/AI-Chat?load=${currentChatId}`);
-                                } else {
-                                    currentChatId = localId;
-                                    chatHistory = JSON.parse(localMessagesRaw);
-                                    window.history.replaceState(null, '', `/AI-Chat?load=${currentChatId}`);
-                                }
 
+                            const localId = sessionStorage.getItem('activeChatId');
+                            const localMessagesRaw = sessionStorage.getItem('activeChatHistory');
+
+                            if (serverId) {
+                                // Явная загрузка (из Истории или по ссылке ?load=...)
+                                currentChatId = serverId;
+                                chatHistory = serverMessages;
+                            } else if (localId && localMessagesRaw) {
+                                // Восстановление чата при F5 в этой же вкладке
+                                currentChatId = localId;
+                                chatHistory = JSON.parse(localMessagesRaw);
+                            }
+
+                            if (currentChatId || chatHistory.length > 0) {
                                 chatMessages.innerHTML = '';
                                 if (chatHistory.length > 0) {
                                     chatHistory.forEach(msg => {
@@ -690,9 +720,8 @@
                                 }
 
                                 if (currentChatId) {
-                                    localStorage.setItem('activeChatId', currentChatId);
-                                    localStorage.setItem('activeChatHistory', JSON.stringify(chatHistory));
-                                    window.history.replaceState(null, '', `/AI-Chat?load=${currentChatId}`);
+                                    sessionStorage.setItem('activeChatId', currentChatId);
+                                    sessionStorage.setItem('activeChatHistory', JSON.stringify(chatHistory));
                                 }
                             }
                         } catch (e) {
@@ -707,7 +736,7 @@
                         chatInput.value = '';
                         chatInput.disabled = true;
                         sendBtn.disabled = true;
-                        
+
                         addMessage(text, 'user');
                         chatHistory.push({ role: 'user', content: text });
 
@@ -726,7 +755,7 @@
                             const response = await fetch('/AI-Chat', {
                                 method: 'POST',
                                 headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify({ 
+                                body: JSON.stringify({
                                     message: text,
                                     history: chatHistory.slice(0, -1).slice(-10),
                                     folder: folder,
@@ -743,11 +772,11 @@
 
                                 if (data.dialog_id && !currentChatId) {
                                     currentChatId = data.dialog_id;
-                                    window.history.replaceState(null, '', `/AI-Chat?load=${currentChatId}`);
+                                    // URL не меняем — при F5 чат восстановится из sessionStorage
                                 }
 
-                                localStorage.setItem('activeChatId', currentChatId);
-                                localStorage.setItem('activeChatHistory', JSON.stringify(chatHistory));
+                                sessionStorage.setItem('activeChatId', currentChatId);
+                                sessionStorage.setItem('activeChatHistory', JSON.stringify(chatHistory));
 
                             } else {
                                 addMessage('Ошибка: ' + (data.error || 'Неизвестная ошибка'), 'assistant');
@@ -779,11 +808,11 @@
                         newChatBtn.addEventListener('click', () => {
                             chatHistory = [];
                             currentChatId = null;
-                            
-                            localStorage.removeItem('activeChatId');
-                            localStorage.removeItem('activeChatHistory');
-                            
-                            window.history.replaceState(null, '', '/AI-Chat'); 
+
+                            sessionStorage.removeItem('activeChatId');
+                            sessionStorage.removeItem('activeChatHistory');
+
+                            window.history.replaceState(null, '', '/AI-Chat');
                             chatMessages.innerHTML = `
                                 <div class="message assistant-message">
                                     <div class="message-content">Привет! Я ИИ-ассистент. Выберите папку проекта, и я смогу отвечать на вопросы по документам внутри неё.</div>
@@ -795,10 +824,11 @@
                     document.querySelectorAll('.msg-content').forEach(el => {
                         const rawText = el.getAttribute('data-raw-text');
                         if (rawText) {
-                            formatMessageContent(el, rawText, []); // Для истории передаем пустой массив
+                            formatMessageContent(el, rawText, []);
                         }
                     });
                 </script>
+
             {% elif request.endpoint == 'history.history' %}
                 <div class="history-container">
                     <h2>История запросов</h2>
@@ -821,17 +851,18 @@
                         {% endif %}
                     </div>
                 </div>
-                
+
                 <script>
                     function loadChat(chatId) {
                         window.location.href = `/AI-Chat?load=${chatId}`;
                     }
-                    function deleteChat(chatId) {
-                        if (!confirm('Удалить этот чат?')) return;
-                        
-                        if (localStorage.getItem('activeChatId') === chatId) {
-                            localStorage.removeItem('activeChatId');
-                            localStorage.removeItem('activeChatHistory');
+                    async function deleteChat(chatId) {
+                        const ok = await showCustomConfirm('Удаление чата', 'Удалить этот чат?', 'Удалить', 'Отмена', true);
+                        if (!ok) return;
+
+                        if (sessionStorage.getItem('activeChatId') === chatId) {
+                            sessionStorage.removeItem('activeChatId');
+                            sessionStorage.removeItem('activeChatHistory');
                         }
 
                         fetch(`/api/delete_chat/${chatId}`, { method: 'POST' })
@@ -840,15 +871,16 @@
                                 if (data.status === 'ok') {
                                     window.location.reload();
                                 } else {
-                                    alert('Ошибка удаления');
+                                    showCustomAlert('Ошибка', 'Не удалось удалить чат.');
                                 }
                             });
                     }
                 </script>
+
             {% elif request.endpoint == 'settings.settings' %}
                 <div class="settings-container">
                     <h2 style="margin-top: 0;">Настройки</h2>
-                    
+
                     <div class="settings-section" style="padding-bottom: 15px; margin-bottom: 15px;">
                         <h3 style="margin-bottom: 10px;">Тема оформления</h3>
                         <label class="switch">
@@ -863,13 +895,13 @@
                         <p style="color: var(--text-muted); font-size: 14px; margin-top: 0; margin-bottom: 15px;">
                             Выберите модель. Изменения применяются мгновенно.
                         </p>
-                        
+
                         <div class="radio-group" id="ai-model-selector">
                             <div class="radio-card {{ 'selected' if current_model == 'gigachat' else '' }}" data-model="gigachat">
                                 <span class="radio-title">GigaChat (Сбер)</span>
                                 <span class="radio-desc">Российская модель, отлично работает с русским языком.</span>
                             </div>
-                            
+
                             <div class="radio-card {{ 'selected' if current_model == 'deepseek' else '' }}" data-model="deepseek">
                                 <span class="radio-title">DeepSeek</span>
                                 <span class="radio-desc">Мощная модель для программирования и сложных задач.</span>
@@ -886,28 +918,55 @@
                         card.addEventListener('click', async function() {
                             document.querySelectorAll('#ai-model-selector .radio-card').forEach(c => c.classList.remove('selected'));
                             this.classList.add('selected');
-                            
+
                             const selectedModel = this.getAttribute('data-model');
-                            
+
                             try {
                                 const formData = new FormData();
                                 formData.append('ai_model', selectedModel);
-                                
+
                                 await fetch('/Settings', {
                                     method: 'POST',
                                     body: formData
                                 });
-                                
+
                                 const statusText = document.getElementById('save-status');
                                 statusText.style.display = 'block';
                                 setTimeout(() => { statusText.style.display = 'none'; }, 2000);
-                                
+
                             } catch (e) {
-                                alert('Ошибка сохранения настроек');
+                                showCustomAlert('Ошибка', 'Не удалось сохранить настройки.');
                             }
                         });
                     });
+                </script>
 
+                <div class="settings-section" style="border-bottom: none; padding-bottom: 0; margin-bottom: 0; margin-top: 20px;">
+                    <h3 style="margin-bottom: 8px;">Режим работы</h3>
+                    <p style="color: var(--text-muted); font-size: 14px; margin-top: 0; margin-bottom: 12px;">
+                        «Авто» — подключаться к БД, если она доступна; иначе работать в демо-режиме.
+                        «Демо» — принудительно без БД. «БД» — принудительно с БД.
+                    </p>
+                    <div class="radio-group" id="demo-mode-selector">
+                        <div class="radio-card {{ 'selected' if demo_mode_setting is none else '' }}" data-mode="auto">
+                            <span class="radio-title">Авто</span>
+                            <span class="radio-desc">БД есть — работаем с ней; нет — демо-режим.</span>
+                        </div>
+                        <div class="radio-card {{ 'selected' if demo_mode_setting is true else '' }}" data-mode="1">
+                            <span class="radio-title">Демо (без БД)</span>
+                            <span class="radio-desc">Принудительно без сохранения.</span>
+                        </div>
+                        <div class="radio-card {{ 'selected' if demo_mode_setting is false else '' }}" data-mode="0">
+                            <span class="radio-title">Только БД</span>
+                            <span class="radio-desc">Принудительно с сохранением (может упасть, если БД нет).</span>
+                        </div>
+                    </div>
+                    <p style="font-size: 13px; color: var(--text-muted); margin-top: 8px;">
+                        Текущий режим: <strong>{{ 'Демо (без БД)' if demo_mode else 'С БД' }}</strong>
+                    </p>
+                </div>
+
+                <script>
                     document.querySelectorAll('#demo-mode-selector .radio-card').forEach(card => {
                         card.addEventListener('click', async function() {
                             document.querySelectorAll('#demo-mode-selector .radio-card').forEach(c => c.classList.remove('selected'));
@@ -921,37 +980,11 @@
                                 await fetch('/Settings', { method: 'POST', body: formData });
                                 window.location.reload();
                             } catch (e) {
-                                alert('Ошибка сохранения настроек');
+                                showCustomAlert('Ошибка', 'Не удалось сохранить настройки.');
                             }
                         });
                     });
-
                 </script>
-
-                <div class="settings-section" style="border-bottom: none; padding-bottom: 0; margin-bottom: 0; margin-top: 20px;">
-                        <h3 style="margin-bottom: 8px;">Режим работы</h3>
-                        <p style="color: var(--text-muted); font-size: 14px; margin-top: 0; margin-bottom: 12px;">
-                            «Авто» — подключаться к БД, если она доступна; иначе работать в демо-режиме.
-                            «Демо» — принудительно без БД. «БД» — принудительно с БД.
-                        </p>
-                        <div class="radio-group" id="demo-mode-selector">
-                            <div class="radio-card {{ 'selected' if demo_mode_setting is none else '' }}" data-mode="auto">
-                                <span class="radio-title">Авто</span>
-                                <span class="radio-desc">БД есть — работаем с ней; нет — демо-режим.</span>
-                            </div>
-                            <div class="radio-card {{ 'selected' if demo_mode_setting is true else '' }}" data-mode="1">
-                                <span class="radio-title">Демо (без БД)</span>
-                                <span class="radio-desc">Принудительно без сохранения.</span>
-                            </div>
-                            <div class="radio-card {{ 'selected' if demo_mode_setting is false else '' }}" data-mode="0">
-                                <span class="radio-title">Только БД</span>
-                                <span class="radio-desc">Принудительно с сохранением (может упасть, если БД нет).</span>
-                            </div>
-                        </div>
-                        <p style="font-size: 13px; color: var(--text-muted); margin-top: 8px;">
-                            Текущий режим: <strong>{{ 'Демо (без БД)' if demo_mode else 'С БД' }}</strong>
-                        </p>
-                    </div>
 
                 {% if current_user == 'admin' %}
                 <div class="settings-section" style="border-bottom: none; padding-bottom: 0; margin-bottom: 0; margin-top: 20px;">
@@ -969,6 +1002,7 @@
                     </form>
                 </div>
                 {% endif %}
+
             {% elif login_page %}
                 <div class="settings-container">
                     <h2>Вход в систему</h2>
@@ -984,6 +1018,7 @@
                         <button type="submit" class="btn-primary">Войти</button>
                     </form>
                 </div>
+
             {% else %}
                 <div class="welcome-screen">
                     <h1>Добро пожаловать</h1>
@@ -991,18 +1026,18 @@
             {% endif %}
         </main>
     </div>
-    
+
     <!-- Модальное окно для переименования папки -->
     <div id="renameModal" style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 2000; align-items: center; justify-content: center; backdrop-filter: blur(2px);">
         <div style="background: var(--bg-panel); padding: 24px; border-radius: 12px; width: 100%; max-width: 400px; box-shadow: 0 10px 25px rgba(0,0,0,0.3); border: 1px solid var(--border-color);">
             <h3 style="margin-top: 0; margin-bottom: 15px; color: var(--text-dark);">Переименовать папку</h3>
-            
+
             <form id="renameFolderForm">
                 <input type="hidden" name="action" value="rename_folder">
                 <input type="hidden" name="old_name" id="renameOldName" value="">
-                
+
                 <input type="text" name="new_name" id="renameNewName" class="input-text" style="width: 100%; box-sizing: border-box; margin-bottom: 20px;" required autocomplete="off">
-                
+
                 <div style="display: flex; gap: 10px; justify-content: flex-end;">
                     <button type="button" class="btn-cancel" onclick="closeRenameModal()">Отмена</button>
                     <button type="submit" class="btn-primary">Переименовать</button>
@@ -1010,7 +1045,7 @@
             </form>
         </div>
     </div>
-  
+
     <div id="aclModal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.5); z-index:2000; align-items:center; justify-content:center;">
         <div style="background:var(--bg-panel); padding:24px; border-radius:12px; width:100%; max-width:460px;">
           <h3 style="margin-top:0;">Доступ к папке «<span id="aclFolderName"></span>»</h3>
@@ -1057,7 +1092,112 @@
           </form>
         </div>
     </div>
-    
+
+    <!-- УНИВЕРСАЛЬНОЕ МОДАЛЬНОЕ ОКНО (Google Drive style) -->
+    <div id="customDialogModal" style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 3000; align-items: center; justify-content: center; backdrop-filter: blur(2px);">
+        <div style="background: var(--bg-panel); padding: 24px; border-radius: 12px; width: 100%; max-width: 420px; box-shadow: 0 10px 25px rgba(0,0,0,0.3); border: 1px solid var(--border-color);">
+            <h3 id="customDialogTitle" style="margin-top: 0; margin-bottom: 12px; color: var(--text-dark); font-size: 18px;">Подтвердите действие</h3>
+            <p id="customDialogMessage" style="color: var(--text-muted); font-size: 14px; margin: 0 0 20px 0; line-height: 1.5; white-space: pre-line;"></p>
+            <div style="display: flex; gap: 10px; justify-content: flex-end;">
+                <button type="button" id="customDialogCancel" class="btn-cancel" style="min-width: 90px;">Отмена</button>
+                <button type="button" id="customDialogOk" class="btn-primary" style="min-width: 90px;">ОК</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Универсальные модальные функции (глобальные, доступны из любого блока) -->
+    <script>
+        function showCustomDialog({ title = 'Подтвердите действие', message = '', okText = 'ОК', cancelText = 'Отмена', showCancel = true, isDanger = false }) {
+            return new Promise((resolve) => {
+                const modal = document.getElementById('customDialogModal');
+                const titleEl = document.getElementById('customDialogTitle');
+                const msgEl = document.getElementById('customDialogMessage');
+                const okBtn = document.getElementById('customDialogOk');
+                const cancelBtn = document.getElementById('customDialogCancel');
+
+                titleEl.textContent = title;
+                msgEl.textContent = message;
+                okBtn.textContent = okText;
+                cancelBtn.textContent = cancelText;
+                cancelBtn.style.display = showCancel ? 'inline-block' : 'none';
+
+                if (isDanger) {
+                    okBtn.className = 'btn-action-delete';
+                    okBtn.style.padding = '8px 16px';
+                    okBtn.style.borderRadius = '8px';
+                    okBtn.style.cursor = 'pointer';
+                } else {
+                    okBtn.className = 'btn-primary';
+                    okBtn.style.padding = '8px 16px';
+                    okBtn.style.borderRadius = '8px';
+                    okBtn.style.cursor = 'pointer';
+                }
+
+                modal.style.display = 'flex';
+
+                const close = (result) => {
+                    modal.style.display = 'none';
+                    okBtn.onclick = null;
+                    cancelBtn.onclick = null;
+                    modal.onclick = null;
+                    document.removeEventListener('keydown', onKey);
+                    resolve(result);
+                };
+
+                const onKey = (e) => {
+                    if (e.key === 'Escape') close(false);
+                    if (e.key === 'Enter') close(true);
+                };
+
+                document.addEventListener('keydown', onKey);
+                okBtn.onclick = () => close(true);
+                cancelBtn.onclick = () => close(false);
+                modal.onclick = (e) => {
+                    if (e.target === modal) close(false);
+                };
+            });
+        }
+
+        function showCustomConfirm(title, message, okText = 'ОК', cancelText = 'Отмена', isDanger = false) {
+            return showCustomDialog({ title, message, okText, cancelText, showCancel: true, isDanger });
+        }
+
+        function showCustomAlert(title, message, okText = 'Ок') {
+            return showCustomDialog({ title, message, okText, showCancel: false });
+        }
+
+        // Flash-сообщения из Flask — показываем как модальные окна
+        document.addEventListener("DOMContentLoaded", async () => {
+            const flashEl = document.getElementById('flash-messages-data');
+            if (flashEl) {
+                try {
+                    const messages = JSON.parse(flashEl.textContent);
+                    for (const [category, message] of messages) {
+                        const title = category === 'success' ? 'Успешно' : (category === 'error' ? 'Ошибка' : 'Внимание');
+                        await showCustomAlert(title, message, 'Ок');
+                    }
+                } catch (e) {
+                    console.error("Ошибка чтения flash-сообщений", e);
+                }
+            }
+        });
+
+        // Формы с data-confirm="1" — подтверждение через модалку
+        document.addEventListener('submit', async (e) => {
+            const form = e.target;
+            if (form && form.dataset && form.dataset.confirm === '1') {
+                e.preventDefault();
+                const title = form.dataset.confirmTitle || 'Подтвердите действие';
+                const message = form.dataset.confirmMessage || 'Вы уверены?';
+                const okText = form.dataset.confirmOk || 'Подтвердить';
+                const isDanger = form.dataset.confirmDanger === '1';
+                const ok = await showCustomConfirm(title, message, okText, 'Отмена', isDanger);
+                if (ok) form.submit();
+            }
+        });
+    </script>
+
+    <!-- Остальные скрипты (тема, модалки, rename-форма) -->
     <script>
         // --- ТЕМА ---
         const themeInput = document.querySelector('.theme-input');
@@ -1069,34 +1209,21 @@
             });
         }
 
-        // --- УВЕДОМЛЕНИЯ ---
-        document.addEventListener("DOMContentLoaded", () => {
-            const alerts = document.querySelectorAll('.alert');
-            alerts.forEach(alert => {
-                setTimeout(() => { alert.classList.add('show'); }, 10);
-                setTimeout(() => {
-                    alert.classList.remove('show');
-                    alert.classList.add('hiding');
-                    setTimeout(() => alert.remove(), 350);
-                }, 5000);
-            });
-        });
-
         // --- МОДАЛЬНОЕ ОКНО (ПЕРЕИМЕНОВАНИЕ ПАПКИ) ---
         function openRenameModal(button) {
             const modal = document.getElementById('renameModal');
             const oldNameInput = document.getElementById('renameOldName');
             const newNameInput = document.getElementById('renameNewName');
-            
+
             const folderPath = button.getAttribute('data-path');
-            const folderName = folderPath.split('/').pop(); // Берем только имя, без пути
-            
+            const folderName = folderPath.split('/').pop();
+
             oldNameInput.value = folderName;
             newNameInput.value = folderName;
-            
+
             modal.style.display = 'flex';
             newNameInput.focus();
-            newNameInput.select(); // Выделяем текст, чтобы можно было сразу печатать
+            newNameInput.select();
         }
 
         function closeRenameModal() {
@@ -1115,19 +1242,17 @@
             if (e.target === this) closeFileAclModal();
         });
 
-
-        // Закрытие по клику вне окна
-        document.getElementById('renameModal').addEventListener('click', function(e) {
+        document.getElementById('renameModal')?.addEventListener('click', function(e) {
             if (e.target === this) closeRenameModal();
         });
 
         // Обработка отправки формы переименования
-        document.getElementById('renameFolderForm').addEventListener('submit', async function(e) {
+        document.getElementById('renameFolderForm')?.addEventListener('submit', async function(e) {
             e.preventDefault();
-            
+
             const oldName = document.getElementById('renameOldName').value;
             const newName = document.getElementById('renameNewName').value;
-            
+
             if (oldName === newName) {
                 closeRenameModal();
                 return;
@@ -1137,24 +1262,24 @@
             formData.append('action', 'rename_folder');
             formData.append('old_name', oldName);
             formData.append('new_name', newName);
-            
+
             try {
-                // Отправляем на текущий URL (чтобы сохранился путь текущей папки)
                 const response = await fetch(window.location.href, {
                     method: 'POST',
                     body: formData
                 });
-                
+
                 if (response.ok) {
                     window.location.reload();
                 } else {
-                    alert('Ошибка при переименовании');
+                    showCustomAlert('Ошибка', 'Не удалось переименовать папку.');
                 }
             } catch (error) {
                 console.error(error);
-                alert('Ошибка сети');
+                showCustomAlert('Ошибка сети', 'Проверьте подключение.');
             }
         });
+
         function openAclModal(btn) {
             document.getElementById('aclFolderPath').value = btn.dataset.path;
             document.getElementById('aclFolderName').textContent = btn.dataset.name;

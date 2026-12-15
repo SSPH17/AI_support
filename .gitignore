@@ -12,3 +12,5 @@ uploads/
 .temp_uploads/
 
 !.example.env
+
+demo_data.json

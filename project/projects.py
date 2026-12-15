@@ -96,33 +96,86 @@ def can_delete(db, user, project):
 def projects():
     username = current_user()
 
-    # ---------- ДЕМО-РЕЖИМ ----------
+        # ---------- ДЕМО-РЕЖИМ ----------
     if is_demo_mode():
+        username = current_user()
+        if not username:
+            return redirect(url_for("auth.login", next=request.path))
+
+        from auth import (
+            demo_ensure_defaults,
+            demo_load_users,
+            demo_get_folder_permission as demo_fp,
+            demo_set_folder_permission,
+            demo_get_folders_for_user,
+            DEMO_PROJECTS,
+        )
+        demo_ensure_defaults()
+
+        current_folder = request.args.get("folder", "").strip("/\\")
+
         if request.method == "POST":
-            flash("Демо-режим: изменения не сохраняются (БД недоступна).", "error")
-            return redirect(url_for("projects.projects"))
+            action = request.form.get("action")
+
+            if action == "set_acl":
+                folder_path = request.form.get("folder_path", "").strip("/")
+                target_user = request.form.get("username", "").strip()
+                level = request.form.get("level", "viewer")
+                if demo_fp(username, folder_path) == "owner":
+                    if target_user in demo_load_users():
+                        demo_set_folder_permission(target_user, folder_path, level)
+                        flash(f"Доступ выдан: {target_user} → {level}.", "success")
+                    else:
+                        flash("Пользователь не найден.", "error")
+                else:
+                    flash("Нет прав на управление этой папкой.", "error")
+                return redirect(url_for("projects.projects", folder=current_folder))
+
+            flash("Демо-режим: изменение файлов и папок не сохраняется.", "error")
+            return redirect(url_for("projects.projects", folder=current_folder))
+
+        # GET
+        folders = demo_get_folders_for_user(username)
+        allowed_slugs = [f["path"] for f in folders]
+
+        files = []
+        for slug in allowed_slugs:
+            for f in DEMO_PROJECTS[slug]["files"]:
+                files.append({
+                    "doc_id": f["rel_path"],
+                    "rel_path": f["rel_path"],
+                    "name": (f["filename"] if current_folder else f"{DEMO_PROJECTS[slug]['name']} / {f['filename']}"),
+                    "size": f"{len(f.get('content', ''))} Б",
+                    "date": "01.01.2025 00:00",
+                    "status": "Готов к поиску",
+                    "status_index": 2,
+                    "folder": slug,
+                })
+
+        view_filename = request.args.get("path", "") or request.args.get("view", "")
+        viewed_file = None
+        if view_filename:
+            for slug in allowed_slugs:
+                for f in DEMO_PROJECTS[slug]["files"]:
+                    if f["rel_path"] == view_filename:
+                        viewed_file = {
+                            "doc_id": f["rel_path"],
+                            "name": f["rel_path"],
+                            "content": f.get("content", ""),
+                            "can_edit": demo_fp(username, slug) in ("owner", "editor"),
+                        }
+                        break
+
+        all_users = list(demo_load_users().keys())
 
         return render_template(
             "index.html", title="Проекты",
-            folders=[{"name": "Demo Project", "path": "demo-project", "is_empty": False}],
-            files=[{
-                "doc_id": 1,
-                "rel_path": "demo-project/readme.md",
-                "name": "Demo Project / readme.md",
-                "size": "1.2 КБ",
-                "date": "01.01.2025 00:00",
-                "status": "Готов к поиску",
-                "status_index": 2,
-                "folder": "demo-project",
-            }],
-            current_folder="",
-            parent_folder=None,
-            valid_statuses=VALID_STATUSES,
-            viewed_file=None,
-            conflict_data=None,
-            descriptions={},
-            get_folder_permission=lambda u, p: "owner",
-            all_users=["demo"],
+            folders=folders, files=files,
+            current_folder=current_folder, parent_folder=None,
+            valid_statuses=VALID_STATUSES, viewed_file=viewed_file,
+            conflict_data=None, descriptions={},
+            get_folder_permission=lambda u, p: demo_fp(u, p),
+            all_users=all_users,
         )
 
     # ---------- ОБЫЧНЫЙ РЕЖИМ ----------
@@ -154,6 +207,7 @@ def projects():
                     db.add(new_project)
                     os.makedirs(os.path.join(UPLOAD_FOLDER, slug), exist_ok=True)
                     flash(f"Проект «{folder_name}» создан.", "success")
+                return redirect(url_for("projects.projects", folder=current_folder))
 
             elif action == "upload_file":
                 uploaded_files = request.files.getlist("files")
@@ -428,13 +482,16 @@ def projects():
         view_filename = request.args.get("path", "") or request.args.get("view", "")
         highlight_text = request.args.get("highlight", "")
         chunk_id = request.args.get("chunk_id")
+        
+        # Инициализируем пустой строкой, чтобы не было ошибки
+        chunk_text = "" 
         viewed_file = None
 
-        # Если пришел ID куска, достаем его полный текст из базы (запасной вариант)
+        # Если пришел ID куска, достаем его из базы
         if chunk_id:
             chunk = db.query(Chunk).filter_by(id=chunk_id).first()
             if chunk:
-                highlight_text = chunk.content
+                chunk_text = chunk.content
 
         if view_filename:
             doc = db.query(Document).filter_by(rel_path=view_filename).first()
@@ -519,5 +576,6 @@ def projects():
             conflict_data=None, descriptions={},
             get_folder_permission=lambda u, p: get_user_permission(db, user, db.query(Project).filter_by(slug=p).first()),
             all_users=all_users,
-            highlight_text=highlight_text
+            highlight_text=highlight_text,
+            chunk_text=chunk_text
         )

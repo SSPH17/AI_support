@@ -11,8 +11,8 @@ from history import history_bp, cleanup_old_chats
 from settings import settings_bp
 from auth import auth_bp, current_user, is_demo_mode
 
-sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
-sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8')
+sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', line_buffering=True, write_through=True)
+sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8', line_buffering=True, write_through=True)
 
 app = Flask(__name__)
 app.secret_key = os.getenv("FLASK_SECRET_KEY", "default_fallback_secret")
@@ -30,9 +30,17 @@ print("📁 Рабочие папки готовы: uploads/, chat_history/, .te
 
 # Очищаем старые чаты (только если БД доступна и не демо)
 if not is_demo_mode():
+    from database.db import init_db, create_default_admin
+    init_db()
+    create_default_admin()
     cleanup_old_chats(days=20)
 else:
     print("⚠️ БД недоступна или включён демо-режим — работаем без сохранения в БД.")
+    try:
+        from auth import demo_ensure_defaults
+        demo_ensure_defaults()
+    except Exception as e:
+        print(f"[demo] Не удалось создать дефолтных пользователей: {e}")
 
 # Регистрируем блюпринты
 app.register_blueprint(auth_bp)

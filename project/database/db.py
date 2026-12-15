@@ -1,15 +1,15 @@
 import os
-from dotenv import load_dotenv
 from contextlib import contextmanager
+from dotenv import load_dotenv
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import QueuePool
+from werkzeug.security import generate_password_hash
 
 # Загружаем переменные из .env
 load_dotenv()
 
-# Берем настройки ТОЛЬКО из переменных окружения. 
-# Если их нет - программа выдаст ошибку, а не будет использовать дефолтный пароль.
+# Берем настройки ТОЛЬКО из переменных окружения
 DB_USER = os.getenv("DB_USER")
 DB_PASS = os.getenv("DB_PASS")
 DB_HOST = os.getenv("DB_HOST", "localhost")
@@ -36,6 +36,7 @@ engine = create_engine(
 
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
+
 @contextmanager
 def get_db():
     db = SessionLocal()
@@ -48,6 +49,7 @@ def get_db():
     finally:
         db.close()
 
+
 def db_available() -> bool:
     """Быстрая проверка: можно ли выполнить SELECT 1."""
     try:
@@ -58,10 +60,11 @@ def db_available() -> bool:
         print(f"[db] Недоступна: {e}")
         return False
 
+
 def init_db():
     """Холодный старт: создает БД (если нет), расширения и таблицы."""
-    
-    # 2. Проверяем существование базы данных и создаем её, если нужно
+
+    # Проверяем существование базы данных и создаем её, если нужно
     try:
         sys_engine = create_engine(SYS_DATABASE_URL, isolation_level="AUTOCOMMIT")
         with sys_engine.connect() as conn:
@@ -74,7 +77,7 @@ def init_db():
         print(f"⚠️ Не удалось проверить/создать базу данных (возможно, нет прав): {e}")
         print("Попытка подключиться к существующей базе...")
 
-    # 3. Включаем расширение pgvector
+    # Включаем расширение pgvector
     with engine.connect() as conn:
         try:
             conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector;"))
@@ -83,19 +86,39 @@ def init_db():
         except Exception as e:
             print(f"⚠️ Предупреждение: не удалось создать расширение vector. {e}")
 
-    # 4. Создаем все таблицы на основе моделей
+    # Создаем все таблицы на основе моделей
     from .models import Base
     Base.metadata.create_all(bind=engine)
     print("✅ Таблицы успешно созданы/проверены.")
 
+
 def create_default_admin():
-    """Создает базового админа, если таблица пользователей пуста."""
+    """Создает базового админа с хешированным паролем и мигрирует все открытые пароли."""
     from .models import User
+
     with SessionLocal() as db:
-        if not db.query(User).filter_by(username='admin').first():
-            admin = User(username='admin', password_hash='admin', role='admin')
+        admin = db.query(User).filter_by(username='admin').first()
+
+        if not admin:
+            admin = User(
+                username='admin',
+                password_hash=generate_password_hash('admin'),
+                role='admin'
+            )
             db.add(admin)
             db.commit()
-            print("✅ Создан пользователь admin (пароль: admin)")
+            print("✅ Создан пользователь admin (пароль: admin, сохранён в виде хеша)")
         else:
             print("ℹ️ Пользователь admin уже существует.")
+
+        # Массовая миграция: хешируем все незахешированные пароли (включая SSPH/123)
+        migrated = 0
+        for u in db.query(User).all():
+            stored = u.password_hash or ""
+            if not stored.startswith(("pbkdf2:", "scrypt:", "argon2:")):
+                u.password_hash = generate_password_hash(stored if stored else 'admin')
+                migrated += 1
+
+        if migrated:
+            db.commit()
+            print(f"✅ Автоматически захешировано старых паролей: {migrated}")
