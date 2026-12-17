@@ -335,13 +335,12 @@ def login():
         username = request.form.get("username", "").strip()
         password = request.form.get("password", "")
 
+        authenticated = False
+
         if is_demo_mode():
             demo_ensure_defaults()
             if demo_verify_password(username, password):
-                session["user"] = username
-                flash(f"Добро пожаловать, {username}!", "success")
-                return redirect(request.args.get("next") or url_for("home"))
-            flash("Неверный логин или пароль.", "error")
+                authenticated = True
         else:
             with get_db() as db:
                 user = db.query(User).filter_by(username=username).first()
@@ -350,10 +349,18 @@ def login():
                     if is_valid:
                         if needs_upgrade:
                             user.password_hash = generate_password_hash(password)
-                        session["user"] = username
-                        flash(f"Добро пожаловать, {username}!", "success")
-                        return redirect(request.args.get("next") or url_for("home"))
-            flash("Неверный логин или пароль.", "error")
+                        authenticated = True
+
+        if authenticated:
+            session["user"] = username
+            flash(f"Добро пожаловать, {username}!", "success")
+            next_url = request.args.get("next", "")
+            # Разрешаем только относительные пути, начинающиеся с одного "/"
+            if next_url.startswith("/") and not next_url.startswith("//"):
+                return redirect(next_url)
+            return redirect(url_for("home"))
+
+        flash("Неверный логин или пароль.", "error")
 
     return render_template("index.html", title="Вход", login_page=True)
 

@@ -492,6 +492,8 @@ def projects():
             chunk = db.query(Chunk).filter_by(id=chunk_id).first()
             if chunk:
                 chunk_text = chunk.content
+                if not highlight_text:
+                    highlight_text = chunk_text
 
         if view_filename:
             doc = db.query(Document).filter_by(rel_path=view_filename).first()

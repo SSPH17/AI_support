@@ -96,29 +96,29 @@ def create_default_admin():
     """Создает базового админа с хешированным паролем и мигрирует все открытые пароли."""
     from .models import User
 
+    admin_password = os.getenv("ADMIN_PASSWORD", "admin")
+    using_custom = bool(os.getenv("ADMIN_PASSWORD"))
+
     with SessionLocal() as db:
         admin = db.query(User).filter_by(username='admin').first()
-
         if not admin:
             admin = User(
                 username='admin',
-                password_hash=generate_password_hash('admin'),
+                password_hash=generate_password_hash(admin_password),
                 role='admin'
             )
             db.add(admin)
             db.commit()
-            print("✅ Создан пользователь admin (пароль: admin, сохранён в виде хеша)")
+            print(f"✅ Создан пользователь admin с паролем {'из ADMIN_PASSWORD' if using_custom else 'admin (по умолчанию)'}", flush=True)
         else:
-            print("ℹ️ Пользователь admin уже существует.")
+            print("ℹ️ Пользователь admin уже существует.", flush=True)
 
-        # Массовая миграция: хешируем все незахешированные пароли (включая SSPH/123)
         migrated = 0
         for u in db.query(User).all():
             stored = u.password_hash or ""
             if not stored.startswith(("pbkdf2:", "scrypt:", "argon2:")):
                 u.password_hash = generate_password_hash(stored if stored else 'admin')
                 migrated += 1
-
         if migrated:
             db.commit()
-            print(f"✅ Автоматически захешировано старых паролей: {migrated}")
+            print(f"✅ Автоматически захешировано старых паролей: {migrated}", flush=True)

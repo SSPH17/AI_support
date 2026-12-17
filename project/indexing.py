@@ -218,15 +218,13 @@ def index_document(document_id: int, full_path: str):
                 return
             
             # ВОТ ЗДЕСЬ МОЖЕТ БЫТЬ ЗАВИСАНИЕ (эмбеддинги)
-            texts = [p["content"] for p in parsed]
-            print("🧠 [Индексация] Загрузка модели и вычисление эмбеддингов (может занять время)...")
+            texts = ["passage: " + p["content"] for p in parsed]
             model = get_embedding_model()
-            # Включаем прогресс-бар и ограничиваем батч
             embeddings = model.encode(
-                texts, 
-                convert_to_numpy=True, 
-                show_progress_bar=True, 
-                batch_size=16 
+                texts,
+                convert_to_numpy=True,
+                show_progress_bar=True,
+                batch_size=16
             )
             print("✅ [Индексация] Эмбеддинги вычислены")
 

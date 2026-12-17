@@ -3,6 +3,7 @@ import requests
 import os
 import re
 import json
+import numpy as np
 from datetime import datetime, timezone
 from flask import Blueprint, render_template, request, jsonify
 from openai import OpenAI
@@ -21,7 +22,6 @@ SERVER_RUN_ID = str(uuid.uuid4())
 GIGACHAT_AUTH_KEY = os.getenv("GIGACHAT_AUTH_KEY")
 DEEPSEEK_API_KEY = os.getenv("DEEPSEEK_API_KEY")
 
-# Демо-данные (только для отображения, не сохраняются)
 DEMO_FOLDERS = ["demo-project"]
 DEMO_FILES = ["demo-project/readme.md", "demo-project/notes.txt"]
 
@@ -73,22 +73,34 @@ def build_system_prompt(context: str, folder_list_str: str = "", file_list_str: 
     folders_info = f"СПИСОК РЕАЛЬНЫХ ПАПОК (ПРОЕКТОВ) В СИСТЕМЕ:\n{folder_list_str}" if folder_list_str else "Папок нет."
 
     return (
-        "Ты — ИИ-ассистент системы TeamDocs AI. Твоя задача — отвечать на вопросы, ИСПОЛЬЗУЯ ТОЛЬКО ПРЕДОСТАВЛЕННЫЙ КОНТЕКСТ.\n\n"
-        "КАТЕГОРИЧЕСКИЕ ПРАВИЛА:\n"
-        "1. Если вопрос касается содержимого файлов, ты ОБЯЗАН найти ответ ВНУТРИ блоков <<< ... >>> в разделе КОНТЕКСТ.\n"
-        "2. ЗАПРЕЩЕНО использовать твои внутренние знания об окружающем мире или книгах, если их нет в контексте.\n"
-        "3. ЧТО СЧИТАЕТСЯ ОТВЕТОМ: Если в КОНТЕКСТЕ есть описание сцены, события, реплики героя или факта, который отвечает на вопрос — это ОТВЕТ, даже если имя героя не названо прямо в этой фразе (но следует из контекста или истории диалога). "
-        "Например: на вопрос «кого убил Тарас» достаточно фразы «Стой и не шевелись! Я тебя породил, я тебя и убью! — сказал Тарас», если в других кусках контекста упомянуто, что Андрий — сын Тараса. "
-        "Только если в КОНТЕКСТЕ СОВСЕМ НЕТ никаких упоминаний темы вопроса — ответь ровно: «В загруженных документах этой информации нет».\n"
-        "4. ОБЯЗАТЕЛЬНОЕ ПРАВИЛО: Если ты используешь информацию из блока КОНТЕКСТ, ты ОБЯЗАН в самом конце ответа написать источник и ТОЧНУЮ ЦИТАТУ (предложение) из текста (5-15 слов), строго в формате:\n"
-        "[[SOURCE: имя_файла | ТОЧНАЯ ЦИТАТА]]\n"
-        "Пример: [[SOURCE: Тарас Бульба.txt | Стой и не шевелись! Я тебя породил, я тебя и убью!]]\n"
-        "Цитата должна быть скопирована БЕЗ ИЗМЕНЕНИЙ из предоставленного текста. Не пересказывай, копируй символ в символ. Если не можешь скопировать точное предложение, напиши 'ЦИТАТА'.\n"
-        "5. Если вопрос про структуру (сколько файлов, какие папки) — отвечай, используя блоки «ИНФОРМАЦИЯ О ФАЙЛАХ» и «СПИСОК РЕАЛЬНЫХ ПАПОК», и НЕ ставь тег [[SOURCE]].\n\n"
-        "6. Если в разных кусках контекста встречаются разные формы имени одного персонажа (например, «Маша» и «Мария Кириловна»), используй наиболее полный вариант.\n\n"
-        "7. Если прямого ответа в одном куске нет, но он складывается из логики нескольких кусков контекста (например, в одном упоминается имя, а в другом событие) — собери ответ из этих фактов.\n\n"
-        "8. ИСТОРИЯ ДИАЛОГА — это ТОЛЬКО контекст для понимания местоимений ('он', 'она', 'этот', 'младшего', 'старшего'). Каждый раз отвечай на текущий вопрос ЗАНОВО, опираясь на блок КОНТЕКСТ. НЕ повторяй свои прошлые ответы из истории. Если пользователь задаёт тот же вопрос повторно — отвечай на него так же, как в первый раз.\n\n"
-        "9. НЕ отказывайся отвечать, если ответ можно ЛОГИЧЕСКИ ВЫВЕСТИ из контекста. Отвечай «нет информации» только в крайнем случае, когда в контексте вообще нет ничего по теме вопроса.\n\n"
+        "Ты — ИИ-ассистент системы TeamDocs AI. Твоя задача — отвечать на вопросы пользователя, ИСПОЛЬЗУЯ ТОЛЬКО ПРЕДОСТАВЛЕННЫЙ КОНТЕКСТ.\n\n"
+        "ГЛАВНЫЕ ПРАВИЛА:\n"
+        "1. Если вопрос касается содержимого документов, ответ должен быть найден ВНУТРИ блоков <<< ... >>> в разделе КОНТЕКСТ.\n"
+        "2. ЗАПРЕЩЕНО использовать твои внешние знания (об окружающем мире, книгах, истории, науке), если их нет в контексте.\n"
+        "3. Если в контексте нет информации по вопросу — ответь ровно одну фразу: «В загруженных документах этой информации нет». Никаких «однако» и «известно, что».\n"
+        "4. Если в контексте есть факты, из которых ответ следует логически (например, в одном куске — имя, в другом — событие), ты можешь сложить ответ из этих фактов. Это НЕ считается использованием внешних знаний.\n\n"
+        "ФОРМАТ ОТВЕТА (обязательно):\n"
+        "5. Сначала напиши ПОЛНЫЙ ответ на вопрос обычными словами — с именами, фактами, числами. НЕ заменяй ответ цитатой.\n"
+        "6. В самом конце ответа добавь от одного до трёх блоков-источников. Каждый блок — две строки:\n"
+        "   [[SOURCE: имя_файла | цитата]]\n"
+        "   [[CHUNK_ID: число]]\n"
+        "7. ЧТО ТАКОЕ ЦИТАТА:\n"
+        "   - Это ДОСЛОВНАЯ подстрока из блока КОНТЕКСТ (от 5 до 12 слов).\n"
+        "   - Копируй символ в символ. Не пересказывай, не сокращай, не меняй порядок слов, не заменяй синонимами.\n"
+        "   - ЗАПРЕЩЕНО: «он выстрелил в него», «Андрий был убит», «Тарас убил сына» и т.п. — это ПЕРЕСКАЗ, а не цитата.\n"
+        "   - РАЗРЕШЕНО: только фрагмент, который реально есть в тексте.\n"
+        "   - Если в контексте нет дословной фразы — напиши [[SOURCE: имя_файла]] БЕЗ вертикальной черты и БЕЗ цитаты.\n"
+        "   - ЗАПРЕЩЕНО писать в поле «цитата» пересказ или описание сцены — только дословный фрагмент.\n"
+        "8. Число в CHUNK_ID — это ID куска, указанный в блоке ИСТОЧНИК как «ID=...». Указывай ID того куска, откуда взята цитата. CHUNK_ID должен быть отдельным тегом [[CHUNK_ID: N]], а не внутри цитаты.\n"
+        "9. Если ответ состоит из нескольких фактов из разных мест — добавь отдельный блок [[SOURCE: ...]] + [[CHUNK_ID: ...]] для каждого факта.\n\n"
+        "ПРОЧЕЕ:\n"
+        "10. Вопросы о структуре («сколько файлов», «какие папки») — отвечай по блокам ИНФОРМАЦИЯ О ФАЙЛАХ и СПИСОК РЕАЛЬНЫХ ПАПОК, без тегов [[SOURCE]].\n"
+        "11. Если в разных кусках встречаются разные формы имени (например, «Маша» и «Мария»), используй более полный вариант.\n"
+        "12. История диалога — только контекст для понимания местоимений. Не повторяй прошлые ответы, отвечай на текущий вопрос заново.\n\n"
+        "ПРИМЕР СИНТАКСИСА (только формат, не содержание):\n"
+        "«Краткий ответ обычными словами.\n"
+        "[[SOURCE: имя_файла.txt | дословная фраза из текста (5-12 слов)]]\n"
+        "[[CHUNK_ID: 00000]]»\n\n"
         f"--- ИНФОРМАЦИЯ О ФАЙЛАХ ---\n{files_info}\n\n"
         f"--- {folders_info} ---\n\n"
         f"--- КОНТЕКСТ ИЗ ДОКУМЕНТОВ ---\n{ctx}\n--- КОНЕЦ КОНТЕКСТА ---"
@@ -151,6 +163,15 @@ def generate_deepseek_response(user_message, history, context, file_list_str, fi
         return f"Ошибка DeepSeek: {str(e)}"
 
 
+def _strip_chunk_id_tags(text: str) -> str:
+    """Убирает из текста любые варианты тега CHUNK_ID."""
+    if not text:
+        return text
+    text = re.sub(r'\[+\s*CHUNK_ID:\s*\d+\s*\]+', '', text, flags=re.IGNORECASE)
+    text = re.sub(r'(?<!\[)\[?\s*CHUNK_ID:\s*\d+\s*\]?(?!\])', '', text, flags=re.IGNORECASE)
+    return text
+
+
 @ai_chat_bp.route("/AI-Chat", methods=["GET", "POST"])
 @login_required
 def chat():
@@ -171,7 +192,6 @@ def chat():
             if not user_message:
                 return jsonify({"error": "Пустое сообщение"}), 400
 
-            # Очищаем историю: убираем теги источников и пустые ответы
             clean_history = []
             for msg in history[-4:]:
                 content = re.sub(
@@ -204,7 +224,8 @@ def chat():
                     "model": current_model,
                     "dialog_id": None,
                     "demo": True,
-                    "sources": []
+                    "sources": [],
+                    "best_chunk_id": None
                 })
 
             # ---------- ОБЫЧНЫЙ РЕЖИМ ----------
@@ -239,7 +260,6 @@ def chat():
                     else:
                         return jsonify({"error": "Нет доступа к выбранной папке"}), 403
 
-                # --- Полный список доступных файлов ---
                 docs = []
                 if allowed_ids:
                     docs = db.query(Document).filter(Document.project_id.in_(allowed_ids)).all()
@@ -251,7 +271,6 @@ def chat():
                         continue
                     files_list.append(d.rel_path)
 
-                # --- Файлы в выбранной области (для промпта) ---
                 if selected_file:
                     scoped_files = [selected_file] if selected_file in files_list else []
                 elif selected_folder:
@@ -260,7 +279,6 @@ def chat():
                 else:
                     scoped_files = list(files_list)
 
-                # --- Папки в выбранной области ---
                 if selected_file:
                     file_folder_slug = selected_file.split('/')[0] if '/' in selected_file else None
                     scoped_projects = [p for p in allowed_projects if p.slug == file_folder_slug]
@@ -273,7 +291,6 @@ def chat():
                 file_list_str = "\n".join([f"- {f}" for f in scoped_files])
                 files_count = len(scoped_files)
 
-                # --- Автоопределение файла по имени ---
                 target_doc = None
                 user_msg_lower = user_message.lower()
 
@@ -283,6 +300,8 @@ def chat():
                         continue
                     candidate = db.query(Document).filter_by(rel_path=f).first()
                     if not candidate:
+                        continue
+                    if candidate.id in denied_ids:
                         continue
                     if candidate.project_id is None or candidate.project_id in allowed_ids:
                         target_doc = candidate
@@ -307,14 +326,19 @@ def chat():
                     search_doc_id = doc_to_read
                     search_proj_ids = [target_project_id] if target_project_id else None
 
-                    chunks = search_context(user_message, project_ids=search_proj_ids, document_id=search_doc_id, top_k=6)
+                    chunks = search_context(
+                        user_message,
+                        project_ids=search_proj_ids,
+                        document_id=search_doc_id,
+                        top_k=6,
+                        deny_ids=list(denied_ids) if denied_ids else None
+                    )
 
                     if chunks:
                         expanded_chunks = []
                         for idx, c in enumerate(chunks):
                             expanded_chunks.append(c)
 
-                            # Соседей подтягиваем только для топ-3 кусков
                             if idx >= 5:
                                 continue
 
@@ -352,7 +376,6 @@ def chat():
                                 unique_chunks.append(c)
                                 seen_texts.add(c["text"])
 
-                        # Сортируем по score и ограничиваем контекст 12 кусками
                         unique_chunks.sort(key=lambda x: x.get("score", 0), reverse=True)
                         unique_chunks = unique_chunks[:16]
 
@@ -361,11 +384,12 @@ def chat():
                             file_name = c.get("filename", "Неизвестный файл")
                             section = c.get("section_title") or c.get("source") or "Основной текст"
                             text = c.get("text", "")
-                            context_parts.append(f"--- ИСТОЧНИК: {file_name} (Раздел: {section}) ---\n<<<\n{text}\n>>>")
+                            cid = c.get("chunk_id", "")
+                            context_parts.append(f"--- ИСТОЧНИК: {file_name} (Раздел: {section}, ID={cid}) ---\n<<<\n{text}\n>>>")
 
                         context = "\n\n".join(context_parts)
 
-                # --- Генерация ответа (с retry на пустой ответ) ---
+                # --- Генерация ответа с retry ---
                 def _generate(model, history_arg, ctx_arg):
                     if model == "deepseek":
                         return generate_deepseek_response(user_message, history_arg, ctx_arg, file_list_str, files_count, folder_list_str)
@@ -378,9 +402,6 @@ def chat():
                         return True
                     cleaned = re.sub(r'\[\[SOURCE:\s*[^\]]*\]\]', '', a, flags=re.IGNORECASE).strip()
                     if len(cleaned) < 5:
-                        return True
-                    # Ответ "нет информации" тоже считаем плохим — пробуем ещё раз
-                    if "в загруженных документах" in cleaned.lower() and "нет" in cleaned.lower():
                         return True
                     return False
 
@@ -399,6 +420,44 @@ def chat():
                 if _is_bad_answer(answer):
                     answer = "Извините, не удалось сгенерировать ответ. Попробуйте переформулировать вопрос."
 
+                # --- Валидация цитат ---
+                def _validate_quotes(text: str, ctx_chunks: list[dict]) -> str:
+                    if not ctx_chunks or not text:
+                        return text
+                    all_texts_norm = [re.sub(r'\s+', ' ', c.get("text", "").lower()) for c in ctx_chunks]
+
+                    def _replace(match):
+                        file_part = match.group(1).strip()
+                        if "|" not in file_part:
+                            return match.group(0)
+                        fname, quote = file_part.split("|", 1)
+                        fname = fname.strip()
+                        quote = quote.strip()
+
+                        quote = re.sub(r'\[\[.*?\]\]', '', quote).strip()
+                        quote = re.sub(r'\[\s*CHUNK_ID:.*', '', quote, flags=re.IGNORECASE).strip()
+
+                        if not quote:
+                            return f"[[SOURCE: {fname}]]"
+
+                        q_lower = re.sub(r'\s+', ' ', quote.lower()).strip()
+
+                        if any(q_lower in t for t in all_texts_norm):
+                            return f"[[SOURCE: {fname} | {quote}]]"
+
+                        q_words = re.findall(r'\w+', q_lower)
+                        if len(q_words) >= 6:
+                            for t in all_texts_norm:
+                                if re.search(r'\W+'.join(re.escape(w) for w in q_words[:6]), t):
+                                    return f"[[SOURCE: {fname} | {quote}]]"
+
+                        return f"[[SOURCE: {fname}]]"
+
+                    return re.sub(r'\[\[SOURCE:\s*((?:[^\[\]]|\[(?!\[)[^\]]*\])+)\]\]?', _replace, text, flags=re.IGNORECASE)
+
+                answer = _validate_quotes(answer, unique_chunks if unique_chunks else chunks)
+                answer = _strip_chunk_id_tags(answer)
+
                 # --- Сохранение в БД ---
                 dialog_id = data.get("dialog_id")
                 dialog = None
@@ -416,9 +475,54 @@ def chat():
                     db.flush()
 
                 db.add(Message(dialog_id=dialog.id, role="user", content=user_message))
-                db.add(Message(dialog_id=dialog.id, role="assistant", content=answer, model=current_model))
+                db.add(Message(
+                    dialog_id=dialog.id,
+                    role="assistant",
+                    content=answer,
+                    model=current_model,
+                    sources=unique_chunks if unique_chunks else chunks,
+                ))
 
                 dialog.updated_at = datetime.now(timezone.utc)
+
+                answer_for_search = re.sub(r'\[\[.*?\]\]', '', answer, flags=re.DOTALL).strip()
+                answer_for_search = re.sub(r'\[\[?CHUNK_ID:.*', '', answer_for_search, flags=re.IGNORECASE).strip()
+
+                best_chunk_id = chunks[0]["chunk_id"] if chunks else None
+                print(f"[CHAT] best_chunk_id (top-1 search_context) = {best_chunk_id}", flush=True)
+
+                if answer_for_search and len(answer_for_search) >= 15:
+                    try:
+                        re_chunks = search_context(
+                            answer_for_search,
+                            project_ids=search_proj_ids,
+                            document_id=search_doc_id,
+                            top_k=3,
+                            deny_ids=list(denied_ids) if denied_ids else None
+                        )
+                        if re_chunks:
+                            best_chunk_id = re_chunks[0]["chunk_id"]
+                            print(f"[CHAT] best_chunk_id (по ответу LLM) = {best_chunk_id}", flush=True)
+
+                            # Добавляем найденный кусок в unique_chunks, если его там нет
+                            existing_ids = {c.get("chunk_id") for c in unique_chunks}
+                            if best_chunk_id not in existing_ids:
+                                rc = re_chunks[0]
+                                unique_chunks.insert(0, {
+                                    "chunk_id": rc["chunk_id"],
+                                    "filename": rc["filename"],
+                                    "section_title": rc.get("source") or "Основной текст",
+                                    "text": rc["text"],
+                                    "score": 999.0
+                                })
+                    except Exception as e:
+                        print(f"[CHAT] Ошибка пере-поиска по ответу: {e}", flush=True)
+
+                if best_chunk_id:
+                    for lst in (unique_chunks, chunks):
+                        for c in lst:
+                            if c.get('chunk_id') == best_chunk_id:
+                                c['score'] = 999.0
 
                 db.commit()
 
@@ -426,7 +530,8 @@ def chat():
                     "response": answer,
                     "model": current_model,
                     "dialog_id": str(dialog.id),
-                    "sources": unique_chunks if unique_chunks else chunks
+                    "sources": unique_chunks if unique_chunks else chunks,
+                    "best_chunk_id": best_chunk_id
                 })
         except Exception as e:
             print(f"КРИТИЧЕСКАЯ ОШИБКА В ЧАТЕ: {e}", flush=True)
@@ -458,7 +563,10 @@ def chat():
             dialog = db.query(Dialog).filter_by(id=load_chat_id, user_id=user.id).first()
             if dialog:
                 msgs = db.query(Message).filter_by(dialog_id=dialog.id).order_by(Message.created_at).all()
-                loaded_chat_messages = [{"role": m.role, "content": m.content} for m in msgs]
+                loaded_chat_messages = [
+                    {"role": m.role, "content": m.content, "sources": m.sources or []}
+                    for m in msgs
+                ]
                 loaded_chat_id = str(dialog.id)
 
     folders, files = get_user_projects(username)

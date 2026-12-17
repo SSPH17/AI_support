@@ -70,7 +70,7 @@ class Chunk(Base):
     section_title: Mapped[str | None] = mapped_column(String(512), nullable=True)
     content: Mapped[str] = mapped_column(Text)
     token_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    embedding = mapped_column(Vector(312))
+    embedding = mapped_column(Vector(384))
     tsv = mapped_column(TSVECTOR, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     

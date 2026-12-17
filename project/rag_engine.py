@@ -16,9 +16,9 @@ def get_embedding_model():
         # Добавляем os.environ, чтобы полностью отключить проверку обновлений в интернете
         os.environ["HF_HUB_OFFLINE"] = "1" 
         
-        print("🔄 Загрузка модели семантического поиска (rubert-tiny2)...")
+        print("🔄 Загрузка модели семантического поиска (e5-small)...")
         # Добавляем local_files_only=True - заставляет использовать только локальные файлы
-        _model = SentenceTransformer('cointegrated/rubert-tiny2', local_files_only=True)
+        _model = SentenceTransformer('intfloat/multilingual-e5-small', local_files_only=True)
     return _model
 
 # Глобальный кэш слов из базы (чтобы не лазить в БД каждый раз)
@@ -106,22 +106,27 @@ def correct_query(query: str) -> str:
 
 def embed_text(text_str: str) -> list[float]:
     model = get_embedding_model()
-    return model.encode(text_str, convert_to_numpy=True).tolist()
+    return model.encode("query: " + text_str, convert_to_numpy=True, normalize_embeddings=True).tolist()
 
 def _tokenize_for_tsv(query: str) -> str:
-    clean = re.sub(r'[^\w\s]', ' ', query)
-    return clean.strip()
+    words = re.sub(r'[^\w\s]', ' ', query).split()
+    # Убираем слишком короткие слова и стоп-слова
+    words = [w for w in words if len(w) >= 3 and w.lower() not in ('как', 'что', 'где', 'кто', 'это', 'для', 'или', 'его', 'она', 'они')]
+    if not words:
+        return query.strip()
+    # OR-семантика: «тарас OR бульба OR убил»
+    return " OR ".join(words)
 
-def search_context(query: str, project_ids: list[int] = None, document_id: int = None, top_k: int = 6) -> list[dict]:
+def search_context(query: str, project_ids: list[int] = None, document_id: int = None, top_k: int = 6, deny_ids: list[int] = None) -> list[dict]:
     if not query or len(query.strip()) < 3:
         return []
 
-    # 1. Исправляем опечатки
     corrected_query = correct_query(query)
     print(f"[RAG] Оригинал: {query} -> Исправлено: {corrected_query}")
-    
+
     doc_filter = document_id if document_id else None
     proj_filter = project_ids if project_ids else None
+    deny_filter = list(deny_ids) if deny_ids else None
 
     sql = text("""
         WITH candidates AS (
@@ -138,16 +143,16 @@ def search_context(query: str, project_ids: list[int] = None, document_id: int =
             WHERE
                 (:doc_filter IS NULL OR c.document_id = :doc_filter)
                 AND (:proj_filter IS NULL OR c.project_id = ANY(:proj_filter))
+                AND (:deny_filter IS NULL OR c.document_id != ALL(:deny_filter))
         )
         SELECT *,
-               (0.7 * vec_score + 0.3 * txt_score) AS final_score
+               (0.85 * vec_score + 0.15 * txt_score) AS final_score
         FROM candidates
         ORDER BY final_score DESC
         LIMIT :k
     """)
 
     def _run_search(q_for_vec: str, q_for_tsv: str, limit: int) -> list[dict]:
-        """Вспомогательная функция для одного прохода поиска."""
         try:
             vec = embed_text(q_for_vec)
             tsv = _tokenize_for_tsv(q_for_tsv)
@@ -157,6 +162,7 @@ def search_context(query: str, project_ids: list[int] = None, document_id: int =
                     "qtext": tsv,
                     "doc_filter": doc_filter,
                     "proj_filter": proj_filter,
+                    "deny_filter": deny_filter,
                     "k": limit,
                 }).mappings().all()
             return [
@@ -175,22 +181,16 @@ def search_context(query: str, project_ids: list[int] = None, document_id: int =
             print(f"❌ Ошибка поиска в БД: {e}")
             return []
 
-    # 2. Первый проход: поиск по исправленному запросу
     results = _run_search(corrected_query, corrected_query, top_k)
-    
-    # 3. Проверяем качество результатов
     best_score = max((r["score"] for r in results), default=0)
     print(f"[RAG] Первый проход (исправленный): лучший score = {best_score:.3f}, найдено {len(results)}")
-    
-    # 4. Если результаты плохие (score < 0.35), делаем ВТОРОЙ проход по ОРИГИНАЛУ
+
     if best_score < 0.35:
         print(f"[RAG] Результаты слабые, пробуем ОРИГИНАЛЬНЫЙ запрос...")
         original_results = _run_search(query, query, top_k)
         original_best = max((r["score"] for r in original_results), default=0)
         print(f"[RAG] Второй проход (оригинал): лучший score = {original_best:.3f}")
-        
-        # Объединяем: берем результаты с лучшим score из обоих проходов
-        # Убираем дубликаты по chunk_id
+
         seen_ids = set()
         combined = []
         for r in sorted(results + original_results, key=lambda x: -x["score"]):
@@ -198,7 +198,7 @@ def search_context(query: str, project_ids: list[int] = None, document_id: int =
                 combined.append(r)
                 seen_ids.add(r["chunk_id"])
         results = combined[:top_k]
-    
+
     return results
 
 def search_in_file(query: str, document_id: int, top_k: int = 5) -> list[dict]:
